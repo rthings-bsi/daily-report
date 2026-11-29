@@ -85,7 +85,7 @@ function computeOutboundBreakdown(
   const resolve = (m: ProcessedMovement): string => {
     switch (m.moveType) {
       case '261': return m.workCenter || 'Unknown WC';
-      case '601': return b2c.get(m.batch) || 'Unknown Customer';
+      case '601': return m.customer || b2c.get(m.batch) || 'Unknown Customer';
       case '311': case '321': return m.storageLocation || 'Unknown SLOC';
       case '551': return 'Scrap'; default: return 'Lainnya';
     }
@@ -94,10 +94,25 @@ function computeOutboundBreakdown(
   let tq = 0, tc = 0;
   for (const m of movements) {
     const dest = resolve(m); const q = Math.abs(m.quantity) / 1000; const info = getMovementInfo(m.moveType);
-    const key = `${m.moveType}|${dest}|${info.description}`; tq += q; tc += 1;
+    const cnt = m.totalCount ?? 1;
+    const key = `${m.moveType}|${dest}|${info.description}`; tq += q; tc += cnt;
     const mat: MaterialItem = { materialNumber: m.material, batch: m.batch, quantity: q, unitQuantity: m.unitQuantity, workCenter: m.workCenter, movementStatus: m.movementStatus, storageLocation: m.storageLocation };
-    if (dm.has(key)) { const e = dm.get(key)!; e.quantity += q; e.count += 1; e.materials.push(mat); }
-    else dm.set(key, { moveType: m.moveType, moveDescription: info.description, destination: dest, quantity: q, count: 1, color: info.color, materials: [mat] });
+    if (dm.has(key)) {
+      const e = dm.get(key)!;
+      e.quantity += q;
+      e.count += cnt;
+      const existingMat = e.materials.find(
+        (x) => (x.materialNumber || '') === (mat.materialNumber || '') && (x.batch || '') === (mat.batch || '') && x.movementStatus === mat.movementStatus
+      );
+      if (existingMat) {
+        existingMat.quantity += mat.quantity;
+        existingMat.unitQuantity += mat.unitQuantity;
+      } else {
+        e.materials.push(mat);
+      }
+    } else {
+      dm.set(key, { moveType: m.moveType, moveDescription: info.description, destination: dest, quantity: q, count: cnt, color: info.color, materials: [mat] });
+    }
   }
   const gm = new Map<string, DestinationEntry[]>();
   const si = Array.from(dm.values()).sort((a, b) => a.moveType !== b.moveType ? a.moveType.localeCompare(b.moveType) : b.quantity - a.quantity);
@@ -210,6 +225,8 @@ function OutboundDestinationContent() {
           unitQuantity: m.unitQuantity || 0, userName: m.userName || '',
           storageLocation: m.storageLocation || '', group: m.group || 'Transfer',
           color: m.color || '#94a3b8', movementStatus: classifyBatch(m.batch || ''),
+          customer: m.customer || undefined,
+          totalCount: m.totalCount ?? m.count ?? 1,
         })) : [];
         
         setMovements(movs);

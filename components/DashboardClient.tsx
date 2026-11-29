@@ -5,6 +5,12 @@ import { FileUp, LayoutDashboard, Layout, TrendingUp, Upload, Check, X, Filter, 
 import { copyDashboardToClipboard } from '@/lib/clipboard-capture';
 import { useRouter } from 'next/navigation';
 import { parseSapExcel, ProcessedMovement, MovementStats, calculateStats, ProcessedStock, getShiftFromTime, getOperationalDateStr } from '@/lib/excel-parser';
+import {
+  preparePreSummarizedUpload,
+  movementSummariesToProcessedMovements,
+  PreSummarizedUploadPayload,
+  StockSummaryRow,
+} from '@/lib/aggregation';
 import { getUserGudang, filterByGudang, filterByGudangList, getGudangPrefix, gudangFromSloc, reclassify311, removeInternalTfSloc, classifyBatch, isPenampunganSloc } from '@/lib/gudang';
 import { filterEnabledMovements, filterEnabledWorkCenters, getMovementInfo } from '@/lib/sap-mapping';
 import { StatsCard } from '@/components/StatsCard';
@@ -32,11 +38,14 @@ interface HistorySession {
 }
 
 interface MovementSummaryItem {
-  movementSummaryId: string;
+  movementSummaryId?: string;
   dateStr: string;
+  shift?: number | null;
   moveType: string;
   description: string;
   workCenter: string | null;
+  storageLocation?: string | null;
+  userGudang?: number | null;
   group: string;
   color: string;
   totalQuantity: number;
@@ -73,6 +82,7 @@ export default function Home() {
   const [movementSummaries, setMovementSummaries] = useState<MovementSummaryItem[] | null>(null);
   const [stocks, setStocks] = useState<ProcessedStock[]>([]);
   const [stockCards, setStockCards] = useState<any[]>([]);
+  const [stockSummariesState, setStockSummariesState] = useState<StockSummaryRow[] | null>(null);
   const [stockSummary, setStockSummary] = useState<StockReportSummary | undefined>(undefined);
   const [stats, setStats] = useState<MovementStats | null>(null);
   const [loading, setLoading] = useState(false);
@@ -104,16 +114,43 @@ export default function Home() {
   }, []);
 
   const filteredMovements = useMemo(() => {
-    if (!movements || movements.length === 0) return [];
+    const isUsingSummaries = (!movements || movements.length === 0) && !!movementSummaries && movementSummaries.length > 0;
+    let base: ProcessedMovement[] = [];
+    if (movements && movements.length > 0) {
+      base = movements;
+    } else if (isUsingSummaries && movementSummaries) {
+      base = movementSummariesToProcessedMovements(
+        movementSummaries.map((s) => ({
+          dateStr: s.dateStr,
+          shift: s.shift ?? null,
+          moveType: s.moveType,
+          description: s.description,
+          workCenter: s.workCenter ?? null,
+          storageLocation: s.storageLocation ?? null,
+          userGudang: s.userGudang ?? null,
+          group: s.group,
+          color: s.color,
+          totalQuantity: s.totalQuantity,
+          totalUnitQuantity: s.totalUnitQuantity || 0,
+          totalCount: s.totalCount || 0,
+          fastCount: s.fastCount || 0,
+          slowCount: s.slowCount || 0,
+          fastWeight: s.fastWeight || 0,
+          slowWeight: s.slowWeight || 0,
+        }))
+      );
+    }
 
-    let result = filterEnabledMovements(filterEnabledWorkCenters(movements));
+    if (base.length === 0) return [];
+
+    let result = filterEnabledMovements(filterEnabledWorkCenters(base));
     if (selectedGudang) {
-       const afterRemove = removeInternalTfSloc(result);
-       const afterGudang = filterByGudang(afterRemove, selectedGudang);
+       const deduped = isUsingSummaries ? result : removeInternalTfSloc(result);
+       const afterGudang = filterByGudang(deduped, selectedGudang);
        result = reclassify311(afterGudang, selectedGudang);
     } else if (isMerger && mergerGudangIds.length > 0) {
-       const afterRemove = removeInternalTfSloc(result);
-       const afterFilter = filterByGudangList(afterRemove, mergerGudangIds);
+       const deduped = isUsingSummaries ? result : removeInternalTfSloc(result);
+       const afterFilter = filterByGudangList(deduped, mergerGudangIds);
        result = afterFilter.map(m => {
          if (m.moveType !== '311' || m.group !== 'Transfer') return m;
          return m.quantity < 0
@@ -138,7 +175,7 @@ export default function Home() {
       });
     }
     return result;
-  }, [movements, selectedGudang, isMerger, mergerGudangIds, startDate, endDate, selectedShift]);
+  }, [movements, movementSummaries, selectedGudang, isMerger, mergerGudangIds, startDate, endDate, selectedShift]);
 
   const filteredStocks = useMemo(() => {
     if (!stocks.length) return stocks;
@@ -160,38 +197,48 @@ export default function Home() {
     return stocks;
   }, [stocks, selectedGudang, isMerger, mergerGudangIds]);
 
+  const filteredStockSummary = useMemo(() => {
+    if (stockSummariesState && stockSummariesState.length > 0) {
+      const prefixes = selectedGudang
+        ? [getGudangPrefix(selectedGudang)].filter(Boolean)
+        : isMerger && mergerGudangIds.length > 0
+        ? mergerGudangIds.map(getGudangPrefix).filter(Boolean)
+        : [];
+      const bucket = (): { count: number; totalTon: number } => ({ count: 0, totalTon: 0 });
+      const next: StockReportSummary = { fast: bucket(), slow: bucket(), penampungan: bucket() };
+      for (const r of stockSummariesState) {
+        const slocUpper = (r.sloc || '').toUpperCase();
+        if (prefixes.length > 0 && !prefixes.some((p) => slocUpper.startsWith(p)) && r.status !== 'Sloc Penampungan') {
+          continue;
+        }
+        const ton = (r.totalWeight || 0) / 1000;
+        const isPenampungan = isPenampunganSloc(r.sloc) || r.status === 'Sloc Penampungan';
+        if (isPenampungan) {
+          next.penampungan.count += r.itemCount || 0;
+          next.penampungan.totalTon += ton;
+        } else if (r.status === 'Fast Moving') {
+          next.fast.count += r.itemCount || 0;
+          next.fast.totalTon += ton;
+        } else if (r.status === 'Slow Moving') {
+          next.slow.count += r.itemCount || 0;
+          next.slow.totalTon += ton;
+        }
+      }
+      return next;
+    }
+    return stockSummary;
+  }, [stockSummariesState, stockSummary, selectedGudang, isMerger, mergerGudangIds]);
+
   const adjustedStockSummary = useMemo(() => {
-    return adjustStockSummaryWithMovements(stockSummary, filteredStocks, filteredMovements);
-  }, [stockSummary, filteredStocks, filteredMovements]);
+    return adjustStockSummaryWithMovements(filteredStockSummary, filteredStocks, filteredMovements);
+  }, [filteredStockSummary, filteredStocks, filteredMovements]);
 
   const filteredStats = useMemo(() => {
-    if (movements && movements.length > 0) {
+    if ((movements && movements.length > 0) || (movementSummaries && movementSummaries.length > 0)) {
       return calculateStats(filteredMovements);
     }
 
     if (stats) return stats;
-
-    // Fallback jika ada data summary tetapi tidak ada object stats terpisah
-    if (movementSummaries && movementSummaries.length > 0) {
-        let incoming = 0, outgoing = 0, incCount = 0, outCount = 0;
-        movementSummaries.forEach(m => {
-            if (m.group === 'Masuk') {
-                incoming += m.totalQuantity;
-                incCount += m.totalCount;
-            } else if (m.group === 'Keluar') {
-                outgoing += Math.abs(m.totalQuantity);
-                outCount += m.totalCount;
-            }
-        });
-        return {
-            totalIncoming: incoming,
-            totalOutgoing: outgoing,
-            netMovement: incoming - outgoing,
-            incomingCount: incCount,
-            outgoingCount: outCount,
-            totalCount: incCount + outCount
-        };
-    }
     return null;
   }, [movements, filteredMovements, movementSummaries, stats]);
 
@@ -292,7 +339,7 @@ export default function Home() {
     const gen = ++loadGen.current;
     setLoading(true);
     try {
-      const res = await fetch(`/api/reports/${id}?detail=true`);
+      const res = await fetch(`/api/reports/${id}`);
       if (!res.ok) {
         if (res.status === 401) {
             router.push('/login');
@@ -308,7 +355,6 @@ export default function Home() {
         throw new Error('Unauthorized or session expired');
       }
 
-      // ── New session: pre-calculated stats + aggregated summaries ──
       if (data.stats) {
         setStats(data.stats);
         setMovementSummaries(data.movementSummaries || null);
@@ -338,10 +384,8 @@ export default function Home() {
         setMovementSummaries(null);
       }
 
-      // ── Raw movements for detail table & gudang filtering ──
       const movs: ProcessedMovement[] = data.movements && data.movements.length > 0 ? data.movements.map((m: any) => {
         const info = getMovementInfo(m.moveType);
-        // For 311, keep the direction already set by parser (based on quantity sign)
         const is311 = m.moveType === '311';
         const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
         const mShift = m.shift || (m.entryTime ? getShiftFromTime(m.entryTime) : undefined);
@@ -366,13 +410,13 @@ export default function Home() {
           shift: mShift,
         };
       }) : [];
-      // Fallback: if no stats, calculate from raw movements (legacy)
+
       if (!data.stats) {
         setStats(calculateStats(movs));
         setMovementSummaries(null);
       }
 
-      let stks: ProcessedStock[] = data.stocks;
+      let stks: ProcessedStock[] = data.stocks || [];
       if (stks.length === 0 && data.stockCards?.length > 0) {
         stks = data.stockCards.map((sc: any) => ({
           status: (sc.pasm || '').toUpperCase() === 'FAST' ? 'Fast Moving'
@@ -387,30 +431,8 @@ export default function Home() {
       setMovements(movs);
       setStockCards(data.stockCards || []);
       setStocks(stks);
-
-      // ── Build pre-aggregated stock summary from server-side StockSummary rows ──
-      // Falls back to undefined (client-side aggregation) for legacy sessions
-      // that don't have StockSummary rows yet.
-      if (Array.isArray(data.stockSummaries) && data.stockSummaries.length > 0) {
-        const bucket = (): { count: number; totalTon: number } => ({ count: 0, totalTon: 0 });
-        const next: StockReportSummary = { fast: bucket(), slow: bucket(), penampungan: bucket() };
-        for (const r of data.stockSummaries) {
-          const ton = (r.totalWeight || 0) / 1000;
-          if (r.status === 'Fast Moving') {
-            next.fast.count += r.itemCount || 0;
-            next.fast.totalTon += ton;
-          } else if (r.status === 'Slow Moving') {
-            next.slow.count += r.itemCount || 0;
-            next.slow.totalTon += ton;
-          } else if (r.status === 'Sloc Penampungan') {
-            next.penampungan.count += r.itemCount || 0;
-            next.penampungan.totalTon += ton;
-          }
-        }
-        setStockSummary(next);
-      } else {
-        setStockSummary(undefined);
-      }
+      setStockSummariesState(Array.isArray(data.stockSummaries) ? data.stockSummaries : null);
+      setStockSummary(undefined);
 
       setActiveSessionId(id);
     } finally {
@@ -529,33 +551,8 @@ export default function Home() {
       setMovements(movs);
       setStockCards(data.stockCards || []);
       setStocks(stks);
-
-      // Build pre-aggregated stock summary
-      if (Array.isArray(data.stockSummaries) && data.stockSummaries.length > 0) {
-        const bucket = (): { count: number; totalTon: number } => ({ count: 0, totalTon: 0 });
-        const next: StockReportSummary = { fast: bucket(), slow: bucket(), penampungan: bucket() };
-        for (const r of data.stockSummaries) {
-          const ton = (r.totalWeight || 0) / 1000;
-          // Cek client-side penampungan SLOC (walau di DB statusnya Fast/Slow Moving)
-          const isPenampungan = isPenampunganSloc(r.sloc);
-          if (isPenampungan) {
-            next.penampungan.count += r.itemCount || 0;
-            next.penampungan.totalTon += ton;
-          } else if (r.status === 'Fast Moving') {
-            next.fast.count += r.itemCount || 0;
-            next.fast.totalTon += ton;
-          } else if (r.status === 'Slow Moving') {
-            next.slow.count += r.itemCount || 0;
-            next.slow.totalTon += ton;
-          } else if (r.status === 'Sloc Penampungan') {
-            next.penampungan.count += r.itemCount || 0;
-            next.penampungan.totalTon += ton;
-          }
-        }
-        setStockSummary(next);
-      } else {
-        setStockSummary(undefined);
-      }
+      setStockSummariesState(Array.isArray(data.stockSummaries) ? data.stockSummaries : null);
+      setStockSummary(undefined);
 
       setActiveSessionId(`aggregate-${qs || 'all'}`);
     } finally {
@@ -616,15 +613,15 @@ export default function Home() {
 
   if (status === 'unauthenticated' || isRepairRole || !hasDashboardAccess) return null;
 
-  // ─── Save to DB ───
-  const saveToDb = async (movs: ProcessedMovement[], stks: ProcessedStock[], fileName: string, stockCards?: any[]) => {
+  // ─── Save to DB (auto-summarized before upload) ───
+  const saveToDb = async (pre: PreSummarizedUploadPayload, fileName: string) => {
     setSaving(true);
     try {
-      // Robust date extraction: find the most frequent dateStr in the movements
+      // Robust date extraction from operational dates
       const dateCounts: Record<string, number> = {};
-      movs.forEach(m => { dateCounts[m.dateStr] = (dateCounts[m.dateStr] || 0) + 1; });
+      pre.movementSummaries.forEach(m => { dateCounts[m.dateStr] = (dateCounts[m.dateStr] || 0) + (m.totalCount || 1); });
       const sortedDates = Object.entries(dateCounts).sort((a, b) => b[1] - a[1]);
-      
+
       let dateStr = '';
       if (sortedDates.length > 0) {
         dateStr = sortedDates[0][0];
@@ -633,13 +630,9 @@ export default function Home() {
         dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       }
 
-      // Find a movement sample with this date to get the label
-      const sampleMov = movs.find(m => m.dateStr === dateStr) || movs[0];
-
-      // Use manual string parsing for the label to be 100% sure
       let label = dateStr;
-      if (sampleMov?.dateStr) {
-        const parts = sampleMov.dateStr.split('-');
+      if (dateStr) {
+        const parts = dateStr.split('-');
         if (parts.length === 3) {
           const y = parts[0];
           const m = parseInt(parts[1]);
@@ -656,12 +649,7 @@ export default function Home() {
           label,
           dateStr,
           fileName,
-          movements: movs.map(m => ({
-            ...m,
-            postingDate: m.dateStr, // Send YYYY-MM-DD string to avoid UTC shift
-          })),
-          stocks: stks,
-          stockCards: stockCards || undefined,
+          ...pre,
         }),
       });
 
@@ -689,12 +677,19 @@ export default function Home() {
     setSaved(false);
     try {
       const result = await parseSapExcel(file);
-      const calculatedStats = calculateStats(result.movements);
-      setMovements(result.movements);
+      const pre = preparePreSummarizedUpload({
+        movements: result.movements,
+        stocks: result.stocks,
+        stockCards: result.stockCards || [],
+      });
+      setMovements([]);
+      setMovementSummaries(pre.movementSummaries);
+      setStockSummariesState(pre.stockSummaries);
       setStocks(result.stocks);
-      setStats(calculatedStats);
-      // Auto-save
-      await saveToDb(result.movements, result.stocks, file.name, result.stockCards);
+      setStockCards(pre.pipaNcCards);
+      setStats(pre.stats);
+      // Upload already auto-summarized payload to DB
+      await saveToDb(pre, file.name);
     } catch (error) {
       console.error('Error processing file:', error);
       alert('Gagal memproses file. Pastikan format file SAP Excel benar.');

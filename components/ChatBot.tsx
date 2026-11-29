@@ -15,7 +15,7 @@ interface Message {
 const SUGGESTIONS = [
   'Ringkas pergerakan inbound & outbound hari ini',
   'Gudang mana dengan utilisasi tertinggi?',
-  'Apa perbedaan Fast Moving dan Slow Moving?',
+  'Analisis Pipa NC, Repair/Packing & Audit SLoc terbaru',
 ];
 
 export default function ChatBot() {
@@ -171,7 +171,7 @@ export default function ChatBot() {
                       <span>Konteks Gudang Aktif</span>
                     </div>
                     <p className="text-[13px] text-[var(--neu-text-secondary)] leading-relaxed">
-                      Halo! Saya <strong className="text-[var(--neu-text)]">Eko AI</strong>. Tanyakan seputar pergerakan tonase SAP, klasifikasi Fast/Slow Moving, kapasitas gudang, atau fitur laporan harian.
+                      Halo! Saya <strong className="text-[var(--neu-text)]">Eko AI</strong>. Tanyakan ringkasan tonase SAP terkini, utilisasi gudang, Pipa NC, Repair/Packing, hasil Audit SLoc, atau minta kesimpulan langsung dari data gudang Anda.
                     </p>
                   </div>
 

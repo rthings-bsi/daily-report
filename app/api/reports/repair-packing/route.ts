@@ -8,6 +8,7 @@ import {
   calculateRepairPackingMetrics,
 } from '@/lib/repair-packing';
 import { gudangFromSloc } from '@/lib/gudang';
+import { unpackCompactMovements } from '@/lib/aggregation';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,17 +127,12 @@ export async function GET(req: NextRequest) {
       let sessionItems = sessionParsedCache.get(session.reportSessionId);
       if (!sessionItems) {
         if (!session.rawMovements) continue;
-        let rawList: Record<string, unknown>[] = [];
-        try {
-          rawList = JSON.parse(session.rawMovements);
-        } catch {
-          continue;
-        }
+        const rawList = unpackCompactMovements(session.rawMovements);
 
         sessionItems = [];
         for (let i = 0; i < rawList.length; i++) {
           const parsed = parseRawMovementToRepairPackingItem(
-            rawList[i],
+            rawList[i] as unknown as Record<string, unknown>,
             session.reportSessionId,
             session.gudangId,
             session.dateStr,

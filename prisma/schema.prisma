@@ -1,6 +1,7 @@
 generator client {
   provider      = "prisma-client-js"
   previewFeatures = ["driverAdapters"]
+  binaryTargets = ["native", "debian-openssl-1.1.x", "debian-openssl-3.0.x", "linux-arm64-openssl-1.1.x", "linux-arm64-openssl-3.0.x"]
 }
 
 datasource db {
@@ -97,24 +98,33 @@ model MovementSummary {
   movementSummaryId String        @id @default(cuid())
   reportSessionId   String
   dateStr           String
+  shift             Int?
   moveType          String
   description       String
   workCenter        String?
+  storageLocation   String?
+  userGudang        Int?
   group             String
   color             String
   totalQuantity     Float
   totalUnitQuantity Float
   totalCount        Int
+  fastCount         Int           @default(0)
+  slowCount         Int           @default(0)
+  fastWeight        Float         @default(0)
+  slowWeight        Float         @default(0)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   reportSession     ReportSession @relation("MovementSummaryToSession", fields: [reportSessionId], references: [reportSessionId], onDelete: Cascade)
 
   @@index([reportSessionId])
+  @@index([reportSessionId, shift])
   @@index([reportSessionId, group])
   @@index([reportSessionId, dateStr])
   @@index([reportSessionId, moveType])
   @@index([reportSessionId, workCenter])
   @@index([dateStr])
+  @@index([dateStr, shift])
   @@index([dateStr, group])
 }
 
@@ -216,4 +226,10 @@ model RoleConfig {
   permissions String   @default("[]") // JSON string of module keys
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }

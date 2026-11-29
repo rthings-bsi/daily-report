@@ -1,17 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireUserContext, respondError } from "@/lib/api-helpers";
-import { RawMovementRow, aggregateSessionData, deduplicateMovements } from "@/lib/aggregation";
+import {
+  aggregateSessionData,
+  computeStatsFromMovementSummaries,
+  CustomerStockSummary,
+  deduplicateMovements,
+  isV2Stats,
+  MovementSummaryRow,
+  preparePreSummarizedUpload,
+  RawMovementRow,
+  StockSummaryRow,
+  stockSummariesToProcessedStocks,
+  unpackCompactMovements,
+  unpackStockCardsPayload,
+} from "@/lib/aggregation";
 import { MovementGroup } from "@/lib/sap-mapping";
-import { getShiftFromTime, getOperationalDateStr } from "@/lib/excel-parser";
-import { classifyBatch, filterByGudang, filterByGudangList, getGudangPrefix, gudangFromSloc, removeInternalTfSloc } from "@/lib/gudang";
+import { getShiftFromTime, getOperationalDateStr, StockCardItem } from "@/lib/excel-parser";
+import {
+  classifyBatch,
+  filterByGudang,
+  filterByGudangList,
+  getGudangPrefix,
+  gudangFromSloc,
+  removeInternalTfSloc,
+} from "@/lib/gudang";
 
 export const dynamic = "force-dynamic";
 
-// Cache hasil aggregate per (user, gudang, start, end). Data laporan hanya
-// berubah saat upload baru (yang memanggil invalidateAggregateCache), jadi TTL
-// 60 detik aman dan membuat filter tanggal terasa instan — request pertama
-// tetap lambat karena transfer rawMovements, tapi yang berikutnya dari memory.
 const aggregateCache = new Map<string, { data: unknown; expiresAt: number }>();
 const AGGREGATE_CACHE_TTL_MS = 60_000;
 
@@ -19,10 +35,6 @@ export function invalidateAggregateCache() {
   aggregateCache.clear();
 }
 
-// GET /api/reports/aggregate?gudangId=5&start=2026-01-01&end=2026-06-30&detail=true
-// Aggregates ALL matching sessions into one combined dataset.
-// Admin: can filter by gudangId (optional) + date range (optional)
-// Non-admin: always scoped to their own gudangId
 export async function GET(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
@@ -35,24 +47,22 @@ export async function GET(req: NextRequest) {
   const shiftNum = shift ? Number(shift) : null;
   const detail = searchParams.get("detail") === "true";
 
-  // ── Cache check (setelah auth, cache per user supaya tidak lintas akun) ──
-  const cacheKey = `${ctx.userId ?? 'anon'}|${gudangIdParam ?? 'all'}|${start ?? ''}|${end ?? ''}|${shift ?? ''}|${detail}`;
+  const cacheKey = `${ctx.userId ?? "anon"}|${gudangIdParam ?? "all"}|${start ?? ""}|${end ?? ""}|${shift ?? ""}|${detail}`;
   const cached = aggregateCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return NextResponse.json(cached.data);
   }
 
-  // ── Build Prisma where clause ──
   const where: Record<string, unknown> = {};
-  const isMerger = ctx.roleScope === 'merger' && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
+  const isMerger = ctx.roleScope === "merger" && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
 
-  if (ctx.isAdmin || ctx.roleScope === 'global') {
+  if (ctx.isAdmin || ctx.roleScope === "global") {
     if (gudangIdParam) {
       const gNum = parseInt(gudangIdParam, 10);
       where.OR = [
         { gudangId: gNum },
         { gudangId: null },
-        { gudangIds: { contains: String(gNum) } }
+        { gudangIds: { contains: String(gNum) } },
       ];
     }
   } else if (isMerger) {
@@ -61,32 +71,26 @@ export async function GET(req: NextRequest) {
       where.OR = [
         { gudangId: gNum },
         { gudangId: null },
-        { gudangIds: { contains: String(gNum) } }
+        { gudangIds: { contains: String(gNum) } },
       ];
     } else {
       where.OR = [
         { gudangId: { in: ctx.mergerGudangIds } },
         { gudangId: null },
-        ...ctx.mergerGudangIds!.map((id) => ({ gudangIds: { contains: String(id) } }))
+        ...ctx.mergerGudangIds!.map((id) => ({ gudangIds: { contains: String(id) } })),
       ];
     }
   } else {
-    // non-admin single gudang
     if (ctx.gudangId !== null) {
       where.OR = [
         { gudangId: ctx.gudangId },
-        { gudangIds: { contains: String(ctx.gudangId) } }
+        { gudangIds: { contains: String(ctx.gudangId) } },
       ];
     } else {
       where.gudangId = null;
     }
   }
 
-  // ⚠ BUG FIX: Buffer dateStr filter.
-  // Session.dateStr hanya satu tanggal representatif. Jika user memfilter 07-10 s/d 07-15,
-  // bisa jadi data tsb ada di dalam session yang di-upload dengan dateStr 07-08 atau 07-17.
-  // Oleh karena itu, kita filter session di DB dengan buffer +/- 7 hari agar session tsb
-  // tetap terbawa. Nanti data aslinya (rawMovements) akan di-filter secara presisi di client-side.
   if (start || end) {
     const dateFilter: Record<string, string> = {};
     if (start) {
@@ -105,25 +109,23 @@ export async function GET(req: NextRequest) {
   const hasDateFilter = !!(start || end);
 
   try {
-    // OPTIMIZATION: Pull the full payload ONLY for the latest session.
-    // Stock and stock cards are point-in-time snapshots — aggregating them
-    // across multiple days wastes DB bandwidth and causes pool exhaustion.
+    const baseSelect = {
+      reportSessionId: true,
+      gudangId: true,
+      dateStr: true,
+      label: true,
+      createdAt: true,
+      stats: true,
+      stockCards: true,
+      movementSummaries: true,
+      stockSummaries: true,
+      ...(detail ? { rawMovements: true, rawStocks: true } : {}),
+    } as const;
+
     const latestSession = await prisma.reportSession.findFirst({
       where,
       orderBy: { createdAt: "desc" },
-      select: {
-        reportSessionId: true,
-        gudangId: true,
-        dateStr: true,
-        label: true,
-        createdAt: true,
-        rawMovements: true,
-        rawStocks: true,
-        stats: true,
-        stockCards: true,
-        movementSummaries: true,
-        stockSummaries: true
-      },
+      select: baseSelect,
     });
 
     if (!latestSession) {
@@ -131,6 +133,7 @@ export async function GET(req: NextRequest) {
         movements: [],
         stocks: [],
         stockCards: [],
+        customerStockSummaries: [],
         stats: null,
         movementSummaries: [],
         stockSummaries: [],
@@ -141,11 +144,6 @@ export async function GET(req: NextRequest) {
 
     let otherSessions: any[] = [];
     if (hasDateFilter) {
-      // OPTIMIZATION: pilih session lewat movementSummaries (indexed by dateStr,
-      // query < 1s) alih-alih menarik rawMovements SEMUA session dalam buffer
-      // +/- 7 hari. movementSummaries.dateStr = tanggal transaksi asli, jadi presisi.
-      // Pipeline raw (dedup/removeInternalTfSloc/reclassify311) tetap dijalankan penuh
-      // di bawah supaya angkanya identik dengan KPI cards.
       const inRange = await prisma.movementSummary.findMany({
         where: {
           dateStr: {
@@ -159,8 +157,6 @@ export async function GET(req: NextRequest) {
       const idSet = new Set(inRange.map((r) => r.reportSessionId));
       idSet.add(latestSession.reportSessionId);
 
-      // Fallback: session legacy yang punya rawMovements tapi TIDAK punya
-      // movementSummaries sama sekali (mis. upload lama / gagal summary).
       const legacyDateFilter: Record<string, string> = {};
       if (start) {
         const d = new Date(start);
@@ -183,11 +179,10 @@ export async function GET(req: NextRequest) {
       });
       for (const s of noSummarySessions) idSet.add(s.reportSessionId);
 
-      // Pull only movements and summaries for historical sessions
       otherSessions = await prisma.reportSession.findMany({
         where: {
           ...where,
-          reportSessionId: { in: Array.from(idSet), not: latestSession.reportSessionId }
+          reportSessionId: { in: Array.from(idSet), not: latestSession.reportSessionId },
         },
         orderBy: { createdAt: "desc" },
         select: {
@@ -196,17 +191,14 @@ export async function GET(req: NextRequest) {
           dateStr: true,
           label: true,
           createdAt: true,
-          rawMovements: true,
           stats: true,
+          stockCards: true,
           movementSummaries: true,
-          stockSummaries: true
+          stockSummaries: true,
+          ...(detail ? { rawMovements: true } : {}),
         },
       });
     } else {
-      // FIX: Default dashboard (no date filter).
-      // If we only take 'latestSession', admin/merger only sees ONE gudang's Excel file,
-      // and all other uploaded gudangs disappear.
-      // Fetch latest session for each gudang (merger) or same date (admin).
       otherSessions = await prisma.reportSession.findMany({
         where: {
           ...where,
@@ -215,168 +207,355 @@ export async function GET(req: NextRequest) {
         },
         orderBy: { createdAt: "desc" },
         take: 100,
-        select: {
-          reportSessionId: true,
-          gudangId: true,
-          dateStr: true,
-          label: true,
-          createdAt: true,
-          rawMovements: true,
-          rawStocks: true,
-          stockCards: true,
-          stats: true,
-          movementSummaries: true,
-          stockSummaries: true
-        },
+        select: baseSelect,
       });
     }
 
-    // Saring sesi agar jika ada gudang mengunggah beberapa kali pada tanggal yang sama,
-    // hanya sesi terbaru (snapshot paling mutakhir) yang digunakan.
     const seenGudangDate = new Set<string>();
-    const deduplicatedSessions: typeof otherSessions = [];
+    const sessions: any[] = [];
     for (const s of [latestSession, ...otherSessions]) {
-      const key = isMerger && !gudangIdParam
-        ? String(s.gudangId ?? 'global')
-        : `${s.gudangId ?? 'global'}_${s.dateStr}`;
+      const key =
+        isMerger && !gudangIdParam
+          ? String(s.gudangId ?? "global")
+          : `${s.gudangId ?? "global"}_${s.dateStr}`;
       if (!seenGudangDate.has(key)) {
         seenGudangDate.add(key);
-        deduplicatedSessions.push(s);
+        sessions.push(s);
       }
     }
-    const sessions = deduplicatedSessions;
 
-    // ── Buat peta tanggal -> gudang mana saja yang mengunggah sesi lokal ──
+    // Map tanggal -> gudang mana saja yang mengunggah sesi lokal
     const localUploadsByDate = new Map<string, Set<number>>();
     for (const s of sessions) {
       if (s.gudangId !== null && s.gudangId !== undefined) {
-        const d = s.dateStr;
-        if (!localUploadsByDate.has(d)) {
-          localUploadsByDate.set(d, new Set<number>());
+        const markDate = (dStr: string) => {
+          if (!dStr) return;
+          if (!localUploadsByDate.has(dStr)) localUploadsByDate.set(dStr, new Set<number>());
+          localUploadsByDate.get(dStr)!.add(s.gudangId);
+        };
+        markDate(s.dateStr);
+        if (Array.isArray(s.movementSummaries)) {
+          for (const ms of s.movementSummaries) markDate(ms.dateStr);
         }
-        localUploadsByDate.get(d)!.add(s.gudangId);
       }
     }
 
-    // ── Aggregate raw data across ALL matched sessions ──
-    let allRawMovements: RawMovementRow[] = [];
+    const effectiveGudangId =
+      ctx.isAdmin || ctx.roleScope === "global" || isMerger
+        ? gudangIdParam
+          ? parseInt(gudangIdParam, 10)
+          : null
+        : ctx.gudangId;
+
+    const prefixesForFilter =
+      effectiveGudangId !== null
+        ? [getGudangPrefix(effectiveGudangId)].filter(Boolean)
+        : isMerger
+        ? ctx.mergerGudangIds!.map(getGudangPrefix).filter(Boolean)
+        : [];
+
+    const matchesSlocFilter = (sloc?: string | null, status?: string | null) => {
+      if (prefixesForFilter.length === 0) return true;
+      const u = (sloc || "").toUpperCase();
+      return prefixesForFilter.some((p) => u.startsWith(p)) || status === "Sloc Penampungan";
+    };
+
+    // Unpack StockSummaries, StockCards (Pipa NC + CustomerSummary), and optional legacy rawStocks
     let allStocks: any[] = [];
-    const allStockCards: any[] = [];
+    const mergedStockSummaryMap = new Map<string, StockSummaryRow>();
+    const allStockCards: StockCardItem[] = [];
+    const csMap = new Map<string, CustomerStockSummary>();
 
-    for (const s of sessions) {
+    const collectStocksForSession = (s: any) => {
       const isGlobal = s.gudangId === null || s.gudangId === undefined;
+      const uploadSet = localUploadsByDate.get(s.dateStr);
 
-      if (s.rawMovements) {
-        const raw: RawMovementRow[] = JSON.parse(s.rawMovements);
+      const keepForGlobal = (sloc?: string | null) => {
+        if (!isGlobal || !uploadSet) return true;
+        const slocGudang = gudangFromSloc(sloc ?? null);
+        return !(slocGudang !== null && uploadSet.has(slocGudang));
+      };
 
-        if (isGlobal) {
-          // Dari sesi global, buang pergerakan milik gudang yang sudah upload sesi lokal sendiri
-          // pada tanggal transaksi tersebut.
-          const filteredRaw = raw.filter((m) => {
-            const uploadSet = localUploadsByDate.get(m.dateStr);
-            if (uploadSet) {
-              const slocGudang = gudangFromSloc(m.storageLocation);
-              if (slocGudang !== null && uploadSet.has(slocGudang)) {
-                return false; // Skip, karena gudang ini sudah upload data lokal sendiri pada tanggal tersebut
-              }
-            }
-            return true;
-          });
-          allRawMovements.push(...filteredRaw);
-        } else {
-          allRawMovements.push(...raw);
+      if (Array.isArray(s.stockSummaries)) {
+        for (const ss of s.stockSummaries) {
+          if (!keepForGlobal(ss.sloc) || !matchesSlocFilter(ss.sloc, ss.status)) continue;
+          const sloc = (ss.sloc || "").toUpperCase();
+          const k = `${sloc}|${ss.status}`;
+          const ex = mergedStockSummaryMap.get(k);
+          if (ex) {
+            ex.totalUnitQty += ss.totalUnitQty || 0;
+            ex.totalWeight += ss.totalWeight || 0;
+            ex.itemCount += ss.itemCount || 0;
+          } else {
+            mergedStockSummaryMap.set(k, {
+              sloc,
+              status: ss.status,
+              totalUnitQty: ss.totalUnitQty || 0,
+              totalWeight: ss.totalWeight || 0,
+              itemCount: ss.itemCount || 0,
+            });
+          }
         }
       }
 
       if (s.rawStocks) {
-        const rawStocks: any[] = JSON.parse(s.rawStocks);
-        if (isGlobal) {
-          const filteredStocks = rawStocks.filter((st) => {
-            const uploadSet = localUploadsByDate.get(s.dateStr); // Cek tanggal sesi
-            if (uploadSet) {
-              const slocGudang = gudangFromSloc(st.sloc);
-              if (slocGudang !== null && uploadSet.has(slocGudang)) {
-                return false;
-              }
-            }
-            return true;
-          });
-          allStocks.push(...filteredStocks);
-        } else {
-          allStocks.push(...rawStocks);
+        try {
+          const parsedStocks: any[] = JSON.parse(s.rawStocks);
+          for (const st of parsedStocks) {
+            if (!keepForGlobal(st.sloc) || !matchesSlocFilter(st.sloc, st.status)) continue;
+            allStocks.push(st);
+          }
+        } catch {
+          // ignore malformed legacy rawStocks
         }
       }
 
       if (s.stockCards) {
-        const rawCards: any[] = JSON.parse(s.stockCards);
-        if (isGlobal) {
-          const filteredCards = rawCards.filter((sc) => {
-            const uploadSet = localUploadsByDate.get(s.dateStr);
-            if (uploadSet) {
-              const slocGudang = gudangFromSloc(sc.sloc);
-              if (slocGudang !== null && uploadSet.has(slocGudang)) {
-                return false;
-              }
-            }
-            return true;
-          });
-          allStockCards.push(...filteredCards);
-        } else {
-          allStockCards.push(...rawCards);
+        const unpacked = unpackStockCardsPayload(s.stockCards);
+        for (const sc of unpacked.stockCards) {
+          if (!keepForGlobal(sc.sloc) || !matchesSlocFilter(sc.sloc, (sc as any).status)) continue;
+          allStockCards.push(sc);
+        }
+        for (const cs of unpacked.customerStockSummaries) {
+          if (isGlobal && uploadSet) {
+            const gId = gudangFromSloc(cs.sp);
+            if (gId !== null && uploadSet.has(gId)) continue;
+          }
+          if (prefixesForFilter.length > 0 && !prefixesForFilter.some((p) => cs.sp.startsWith(p))) {
+            continue;
+          }
+          const k = `${cs.sp}|${cs.cu}|${cs.p}`;
+          const ex = csMap.get(k);
+          if (ex) {
+            ex.eom += cs.eom;
+            ex.n += cs.n;
+          } else {
+            csMap.set(k, { ...cs });
+          }
         }
       }
+    };
+
+    for (const s of sessions) {
+      collectStocksForSession(s);
     }
 
-    // ── Filter by Gudang if requested ──
-    const effectiveGudangId = (ctx.isAdmin || ctx.roleScope === 'global' || isMerger)
-      ? (gudangIdParam ? parseInt(gudangIdParam, 10) : null)
-      : ctx.gudangId;
+    const stockSummaries = Array.from(mergedStockSummaryMap.values());
+    if (allStocks.length === 0 && stockSummaries.length > 0) {
+      allStocks = stockSummariesToProcessedStocks(stockSummaries);
+    }
 
-    // ── Deduplicate stock cards by batch|materialNumber|sloc ──
     const seenStockCards = new Set<string>();
-    let uniqueStockCards = allStockCards.filter(sc => {
+    const uniqueStockCards = allStockCards.filter((sc) => {
       const key = `${sc.batch}|${sc.materialNumber}|${sc.sloc}`;
       if (seenStockCards.has(key)) return false;
       seenStockCards.add(key);
       return true;
     });
+    const customerStockSummaries = Array.from(csMap.values());
 
-    if (effectiveGudangId !== null) {
-      const prefix = getGudangPrefix(effectiveGudangId);
-      if (prefix) {
-        allRawMovements = filterByGudang(allRawMovements, effectiveGudangId);
-        allStocks = allStocks.filter(s => {
-          const sloc = (s.sloc || '').toUpperCase();
-          return sloc.startsWith(prefix) || s.status === 'Sloc Penampungan';
+    // ─────────────────────────────────────────────────────────────────────
+    // FAST PATH (!detail): serve Main Dashboard purely from MovementSummary
+    // without touching rawMovements on v2 sessions.
+    // ─────────────────────────────────────────────────────────────────────
+    if (!detail) {
+      const legacyIds = sessions
+        .filter((s) => !isV2Stats(s.stats))
+        .map((s) => s.reportSessionId);
+
+      const legacyMap = new Map<string, MovementSummaryRow[]>();
+      if (legacyIds.length > 0) {
+        const legacyRows = await prisma.reportSession.findMany({
+          where: { reportSessionId: { in: legacyIds } },
+          select: { reportSessionId: true, rawMovements: true },
         });
-        uniqueStockCards = uniqueStockCards.filter(sc => {
-          const sloc = (sc.sloc || '').toUpperCase();
-          return sloc.startsWith(prefix) || sc.status === 'Sloc Penampungan';
-        });
+        for (const lr of legacyRows) {
+          if (!lr.rawMovements) continue;
+          const raw = unpackCompactMovements(lr.rawMovements);
+          const hydrated = raw.map((m, idx) => ({
+            movementId: `leg-${idx}`,
+            postingDate: m.dateStr as unknown as Date,
+            dateStr: m.dateStr,
+            moveType: m.moveType,
+            description: m.description,
+            group: m.group as MovementGroup,
+            workCenter: m.workCenter || "",
+            batch: m.batch || "",
+            quantity: m.quantity,
+            unitQuantity: m.unitQuantity || 0,
+            userName: m.userName || "",
+            storageLocation: m.storageLocation || "",
+            color: m.color,
+            movementStatus: classifyBatch(m.batch || ""),
+            material: m.material || undefined,
+            entryTime: m.entryTime || undefined,
+            entryDate: m.entryDate || undefined,
+            shift: (m.shift as 1 | 2 | 3) || undefined,
+          }));
+          legacyMap.set(lr.reportSessionId, preparePreSummarizedUpload({ movements: hydrated, stocks: [] }).movementSummaries);
+        }
       }
-    } else if (isMerger) {
-      const assignedIds = ctx.mergerGudangIds!;
-      const prefixes = assignedIds.map(getGudangPrefix).filter(Boolean);
-      allRawMovements = filterByGudangList(allRawMovements, assignedIds);
-      allStocks = allStocks.filter((s: any) => {
-        const sloc = (s.sloc || '').toUpperCase();
-        return prefixes.some((p) => sloc.startsWith(p)) || s.status === 'Sloc Penampungan';
-      });
-      uniqueStockCards = uniqueStockCards.filter((sc: any) => {
-        const sloc = (sc.sloc || '').toUpperCase();
-        return prefixes.some((p) => sloc.startsWith(p)) || sc.status === 'Sloc Penampungan';
-      });
+
+      // Deduplicate transaction dates across overlapping sessions per gudang scope
+      const seenScopeTxDate = new Set<string>();
+      const collectedSummaries: MovementSummaryRow[] = [];
+
+      for (const s of sessions) {
+        const isGlobal = s.gudangId === null || s.gudangId === undefined;
+        const scopeKey = isMerger && !gudangIdParam ? String(s.gudangId ?? "global") : String(s.gudangId ?? "global");
+        const sourceRows: MovementSummaryRow[] = isV2Stats(s.stats)
+          ? (s.movementSummaries || []).map((ms: any) => ({
+              dateStr: ms.dateStr,
+              shift: ms.shift ?? null,
+              moveType: ms.moveType,
+              description: ms.description,
+              workCenter: ms.workCenter || null,
+              storageLocation: ms.storageLocation || null,
+              userGudang: ms.userGudang ?? null,
+              group: ms.group,
+              color: ms.color,
+              totalQuantity: ms.totalQuantity,
+              totalUnitQuantity: ms.totalUnitQuantity || 0,
+              totalCount: ms.totalCount || 0,
+              fastCount: ms.fastCount || 0,
+              slowCount: ms.slowCount || 0,
+              fastWeight: ms.fastWeight || 0,
+              slowWeight: ms.slowWeight || 0,
+            }))
+          : legacyMap.get(s.reportSessionId) || [];
+
+        const datesInThisSession = new Set<string>();
+        for (const r of sourceRows) {
+          const scopeDateKey = `${scopeKey}_${r.dateStr}`;
+          if (seenScopeTxDate.has(scopeDateKey)) continue;
+          datesInThisSession.add(scopeDateKey);
+
+          if (isGlobal) {
+            const uploadSet = localUploadsByDate.get(r.dateStr);
+            if (uploadSet) {
+              const slocGudang = gudangFromSloc(r.storageLocation ?? null);
+              if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
+            }
+          }
+
+          if (start && r.dateStr < start) continue;
+          if (end && r.dateStr > end) continue;
+          if (shiftNum && r.shift !== shiftNum) continue;
+
+          collectedSummaries.push(r);
+        }
+        for (const k of datesInThisSession) seenScopeTxDate.add(k);
+      }
+
+      const wrapped = collectedSummaries.map((ms, idx) => ({
+        idx,
+        moveType: ms.moveType,
+        quantity: ms.totalQuantity,
+        userName: ms.userGudang ? `GUDANG${ms.userGudang}` : "",
+        storageLocation: ms.storageLocation || "",
+      }));
+
+      const filteredWrapped =
+        effectiveGudangId !== null
+          ? filterByGudang(wrapped, effectiveGudangId)
+          : isMerger
+          ? filterByGudangList(wrapped, ctx.mergerGudangIds!)
+          : wrapped;
+
+      const mergeMap = new Map<string, MovementSummaryRow>();
+      for (const w of filteredWrapped) {
+        const ms = collectedSummaries[w.idx];
+        const key = [
+          ms.dateStr,
+          ms.shift ?? "",
+          ms.moveType,
+          ms.description,
+          ms.workCenter || "",
+          ms.storageLocation || "",
+          ms.userGudang ?? "",
+          ms.group,
+          ms.color,
+        ].join("|");
+        const ex = mergeMap.get(key);
+        if (ex) {
+          ex.totalQuantity += ms.totalQuantity;
+          ex.totalUnitQuantity += ms.totalUnitQuantity;
+          ex.totalCount += ms.totalCount;
+          ex.fastCount += ms.fastCount;
+          ex.slowCount += ms.slowCount;
+          ex.fastWeight += ms.fastWeight;
+          ex.slowWeight += ms.slowWeight;
+        } else {
+          mergeMap.set(key, { ...ms });
+        }
+      }
+
+      const finalSummaries = Array.from(mergeMap.values());
+      const stats = computeStatsFromMovementSummaries(finalSummaries);
+
+      const payload = {
+        movements: [],
+        movementSummaries: finalSummaries,
+        stockSummaries,
+        stocks: allStocks,
+        stockCards: uniqueStockCards,
+        customerStockSummaries,
+        stats,
+        sessionCount: sessions.length,
+        sessions: sessions.map((s) => ({
+          reportSessionId: s.reportSessionId,
+          gudangId: s.gudangId,
+          dateStr: s.dateStr,
+          label: s.label,
+          createdAt: s.createdAt,
+        })),
+      };
+
+      aggregateCache.set(cacheKey, { data: payload, expiresAt: Date.now() + AGGREGATE_CACHE_TTL_MS });
+      return NextResponse.json(payload);
     }
 
-    // ── Presisi filter tanggal DI SERVER ──
-    // Session di-pilih dengan buffer +/- 7 hari (lihat where di atas) karena
-    // dateStr session cuma satu tanggal representatif. Tapi raw movement di
-    // dalamnya bisa mencakup banyak tanggal. Tanpa filter presisi di sini,
-    // stats/movementSummaries/movements akan menyertakan data di luar rentang
-    // yang diminta → angka card Inbound/Outbound tidak sesuai data yang di-upload.
+    // ─────────────────────────────────────────────────────────────────────
+    // DETAIL PATH (?detail=true — /inbound-destination & /outbound-destination)
+    // Uses compact pre-summed v2 detail movements (or legacy rawMovements).
+    // ─────────────────────────────────────────────────────────────────────
+    let allRawMovements: RawMovementRow[] = [];
+    const seenDetailScopeDate = new Set<string>();
+
+    for (const s of sessions) {
+      if (!s.rawMovements) continue;
+      const isGlobal = s.gudangId === null || s.gudangId === undefined;
+      const scopeKey = String(s.gudangId ?? "global");
+      const raw = unpackCompactMovements(s.rawMovements);
+      const sessionTxDates = new Set<string>();
+
+      for (const m of raw) {
+        const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
+        const scopeDateKey = `${scopeKey}_${opDate}`;
+        if (seenDetailScopeDate.has(scopeDateKey)) continue;
+        sessionTxDates.add(scopeDateKey);
+
+        if (isGlobal) {
+          const uploadSet = localUploadsByDate.get(opDate);
+          if (uploadSet) {
+            const slocGudang = gudangFromSloc(m.storageLocation ?? null);
+            if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
+          }
+        }
+        allRawMovements.push({ ...m, dateStr: opDate });
+      }
+      for (const k of sessionTxDates) seenDetailScopeDate.add(k);
+    }
+
+    if (effectiveGudangId !== null) {
+      allRawMovements = filterByGudang(allRawMovements, effectiveGudangId);
+    } else if (isMerger) {
+      allRawMovements = filterByGudangList(allRawMovements, ctx.mergerGudangIds!);
+    }
+
     if (start || end) {
       allRawMovements = allRawMovements.filter((m) => {
-        const d = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : (m.dateStr || "");
+        const d = m.dateStr || "";
         if (!d) return true;
         if (start && d < start) return false;
         if (end && d > end) return false;
@@ -391,31 +570,15 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // DEBUG: remove after fixing
-    const rawBatchStats = { total: allRawMovements.length, withBatch: 0, emptyBatch: 0 };
-    for (const m of allRawMovements) { if (m.batch && m.batch.trim()) rawBatchStats.withBatch++; else rawBatchStats.emptyBatch++; }
-    console.log('[aggregate DEBUG] raw movements before dedup:', rawBatchStats);
-    const rawWithB = allRawMovements.filter(m => m.batch && m.batch.trim()).slice(0, 5);
-    if (rawWithB.length > 0) console.log('[aggregate DEBUG] raw sample batches:', rawWithB.map(m => ({ batch: m.batch })));
-    else console.log('[aggregate DEBUG] NO raw movements with batch data!');
-
-    // ── Deduplicate raw movements across overlapping sessions ──
     allRawMovements = deduplicateMovements(allRawMovements);
-
-    // ── Bersihkan internal TF SLOC sebelum dihitung summaries ──
-    // Agar pasangan (+/-) SLOC internal di gudang yang sama bisa dihapus bersama-sama,
-    // sehingga tidak muncul sebagai TF Sloc Out/lainnya karena leg positifnya filterByGudang
-    // sebelumnya menghapus leg positif internal-transfer.
     allRawMovements = removeInternalTfSloc(allRawMovements as any) as RawMovementRow[];
 
-    // ── Build hydrated movements (matching loadSession format) ──
     const movements = allRawMovements.map((m: RawMovementRow, idx: number) => {
-      const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
       const mShift = (m.shift as 1 | 2 | 3) || (m.entryTime ? getShiftFromTime(m.entryTime) : undefined);
       return {
         movementId: `agg-${idx}`,
-        postingDate: new Date(opDate + 'T12:00:00Z'),
-        dateStr: opDate,
+        postingDate: new Date(m.dateStr + "T12:00:00Z"),
+        dateStr: m.dateStr,
         moveType: m.moveType,
         description: m.description,
         material: m.material || undefined,
@@ -431,17 +594,13 @@ export async function GET(req: NextRequest) {
         entryTime: m.entryTime || undefined,
         entryDate: m.entryDate || undefined,
         shift: mShift,
+        customer: m.customer,
+        userGudang: m.userGudang,
+        totalCount: m.count ?? 1,
+        count: m.count ?? 1,
       };
     });
 
-    // Server-side (where localStorage is unavailable) fallback: we do not reclassify 311 
-    // inside the aggregate API here. The client side \`filterAndReclassify()\` logic
-    // in \`app/page.tsx\` uses \`localStorage\` to pull the sloc_exit map and correctly
-    // reclassifies \`TF Sloc In\` & \`TF Sloc Out\` before charting. 
-    // So \`movements\` sent to the client is pure raw combined.
-
-    // ── Re-aggregate summaries and stats from deduplicated, filtered data ──
-    // Do not use the pre-calculated ones because they might overlap or include other gudangs
     const aggregated = aggregateSessionData({
       movements,
       stocks: allStocks,
@@ -454,6 +613,7 @@ export async function GET(req: NextRequest) {
       stockSummaries: aggregated.stockSummaries,
       stocks: allStocks,
       stockCards: uniqueStockCards,
+      customerStockSummaries,
       stats: aggregated.stats,
       sessionCount: sessions.length,
       sessions: sessions.map((s) => ({
@@ -466,21 +626,6 @@ export async function GET(req: NextRequest) {
     };
 
     aggregateCache.set(cacheKey, { data: payload, expiresAt: Date.now() + AGGREGATE_CACHE_TTL_MS });
-
-    // DEBUG: remove after fixing
-    const batchStats = { total: movements.length, fast: 0, slow: 0, unknown: 0, withBatch: 0, emptyBatch: 0 };
-    for (const m of movements) {
-      if (m.movementStatus === 'Fast') batchStats.fast++;
-      else if (m.movementStatus === 'Slow') batchStats.slow++;
-      else batchStats.unknown++;
-      if (m.batch && m.batch.trim()) batchStats.withBatch++;
-      else batchStats.emptyBatch++;
-    }
-    console.log('[aggregate DEBUG] movements:', batchStats, 'summaries:', aggregated.movementSummaries.length);
-    const withB = movements.filter(m => m.batch && m.batch.trim()).slice(0, 5);
-    if (withB.length > 0) console.log('[aggregate DEBUG] sample batches:', withB.map(m => ({ batch: m.batch, status: m.movementStatus })));
-    else console.log('[aggregate DEBUG] NO movements with batch data!');
-
     return NextResponse.json(payload);
   } catch (err) {
     return respondError(err);

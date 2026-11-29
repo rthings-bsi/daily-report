@@ -346,6 +346,23 @@ export const removeInternalTfSloc = <T extends { moveType: string; quantity: num
   return allItems.filter(m => !toRemove.has(m));
 };
 
+export const DEFAULT_GUDANG_CAPACITIES: Record<string, number> = {
+  'Gudang 1': 1095,
+  'Gudang 2': 755,
+  'Gudang 3': 580,
+  'Gudang 4': 450,
+  'Gudang 5': 450,
+  'Gudang 6': 350,
+  'Gudang 7': 350,
+  'Gudang 8': 350,
+  'Gudang 9': 350,
+  'Gudang 10': 350,
+  'Gudang 11': 860,
+  'Gudang 12': 750,
+  'Gudang 13': 354,
+  'Gudang 14': 255,
+};
+
 // ─── Batch Classification ───
 export const classifyBatch = (batch: string): 'Fast' | 'Slow' | 'Unknown' => {
   if (!batch) return 'Unknown';

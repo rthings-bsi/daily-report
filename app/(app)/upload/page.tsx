@@ -8,6 +8,7 @@ import { FileUp, Check } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { ProcessedMovement, ProcessedStock } from '@/lib/excel-parser';
+import { preparePreSummarizedUpload } from '@/lib/aggregation';
 import { motion } from 'framer-motion';
 
 export default function UploadPage() {
@@ -27,6 +28,7 @@ export default function UploadPage() {
 
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [summaryBadge, setSummaryBadge] = useState<string | null>(null);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   // bumps after every successful save so ArchiveTable re-fetches
   const [archiveKey, setArchiveKey] = useState(0);
@@ -34,8 +36,15 @@ export default function UploadPage() {
   const saveToDb = async (movs: ProcessedMovement[], stks: ProcessedStock[], fileName: string, stockCards?: any[]) => {
     setSaving(true);
     try {
+      // Auto-sum & deduplicate Excel rows in the browser BEFORE uploading to DB
+      const pre = preparePreSummarizedUpload({
+        movements: movs,
+        stocks: stks,
+        stockCards: stockCards || [],
+      });
+
       const dateCounts: Record<string, number> = {};
-      movs.forEach(m => { dateCounts[m.dateStr] = (dateCounts[m.dateStr] || 0) + 1; });
+      pre.movementSummaries.forEach(m => { dateCounts[m.dateStr] = (dateCounts[m.dateStr] || 0) + (m.totalCount || 1); });
       const sortedDates = Object.entries(dateCounts).sort((a, b) => b[1] - a[1]);
 
       let dateStr = '';
@@ -46,10 +55,9 @@ export default function UploadPage() {
         dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       }
 
-      const sampleMov = movs.find(m => m.dateStr === dateStr) || movs[0];
       let label = dateStr;
-      if (sampleMov?.dateStr) {
-        const parts = sampleMov.dateStr.split('-');
+      if (dateStr) {
+        const parts = dateStr.split('-');
         if (parts.length === 3) {
           const y = parts[0];
           const m = parseInt(parts[1]);
@@ -66,17 +74,15 @@ export default function UploadPage() {
           label,
           dateStr,
           fileName,
-          movements: movs.map(m => ({
-            ...m,
-            postingDate: m.dateStr,
-          })),
-          stocks: stks,
-          stockCards: stockCards || undefined,
+          ...pre,
         }),
       });
 
       if (res.ok) {
         const { reportSessionId } = await res.json();
+        const rawCount = pre.stats.rawRowCount ?? movs.length;
+        const sumCount = pre.movementSummaries.length;
+        setSummaryBadge(`Autosum ${rawCount.toLocaleString('id-ID')} → ${sumCount.toLocaleString('id-ID')} ringkasan`);
         setActiveSessionId(reportSessionId);
         setSaved(true);
         setArchiveKey((k) => k + 1);
@@ -115,7 +121,7 @@ export default function UploadPage() {
             ) : (
               <Check size={12} strokeWidth={2.5} />
             )}
-            {saving ? 'Mensinkronisasi...' : 'Tersimpan'}
+            {saving ? 'Autosum & Sinkronisasi...' : (summaryBadge || 'Tersimpan')}
           </motion.div>
         )}
 

@@ -4,12 +4,37 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import { motion } from 'framer-motion';
-import { Settings as SettingsIcon, Save, RotateCcw, CheckCircle, Plus, Pen, Trash2, X, Factory, History } from 'lucide-react';
+import {
+  Settings as SettingsIcon,
+  Save,
+  RotateCcw,
+  CheckCircle,
+  Plus,
+  Pen,
+  Trash2,
+  X,
+  Factory,
+  History,
+  Bot,
+  Activity,
+  RefreshCw,
+  Eye,
+  EyeOff,
+  AlertTriangle,
+  Power,
+  KeyRound,
+} from 'lucide-react';
 import type { SapMovementType, MovementGroup } from '@/lib/sap-mapping';
 import { MOVEMENT_TYPES, MVT_STORAGE_KEY, saveCustomMovementTypes, loadDisabledMvtCodes, saveDisabledMvtCodes, loadCustomWcNames, saveCustomWcNames, loadDisabledWcCodes, saveDisabledWcCodes } from '@/lib/sap-mapping';
 import { PageHeader } from '@/components/PageHeader';
 import { SettingsModal } from '@/components/SettingsModal';
 import { loadSlocExitMap, saveSlocExitMap, getGudangPrefix, loadPenampunganSlocs, savePenampunganSlocs } from '@/lib/gudang';
+import {
+  AI_PROVIDER_DEFAULTS,
+  type AiHealthStatus,
+  type AiProviderId,
+  type PublicAiSettings,
+} from '@/lib/ai-types';
 
 const GUDANG_LIST = Array.from({ length: 14 }, (_, i) => `Gudang ${i + 1}`);
 
@@ -47,7 +72,22 @@ export default function SettingsPage() {
   const userGudangId = session?.user?.gudangId;
 
 
-  const [activeModal, setActiveModal] = useState<'capacity' | 'mvt' | 'wc' | 'sloc_exit' | 'penampungan' | 'password' | null>(null);
+  const [activeModal, setActiveModal] = useState<'capacity' | 'mvt' | 'wc' | 'sloc_exit' | 'penampungan' | 'password' | 'ai' | null>(null);
+
+  // ─── Admin AI Settings & Health Monitor state ───
+  const [aiConfig, setAiConfig] = useState<PublicAiSettings | null>(null);
+  const [aiHealth, setAiHealth] = useState<AiHealthStatus | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiChecking, setAiChecking] = useState(false);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiProvider, setAiProvider] = useState<AiProviderId>('groq');
+  const [aiModel, setAiModel] = useState(AI_PROVIDER_DEFAULTS.groq.defaultModel);
+  const [aiBaseUrl, setAiBaseUrl] = useState(AI_PROVIDER_DEFAULTS.groq.baseUrl);
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [aiClearKey, setAiClearKey] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [showAiKey, setShowAiKey] = useState(false);
 
   const [customMvts, setCustomMvts] = useState<Record<string, SapMovementType>>({});
   const [disabledCodes, setDisabledCodes] = useState<Set<string>>(new Set());
@@ -101,6 +141,158 @@ export default function SettingsPage() {
     setWcDisabled(loadDisabledWcCodes());
     setSlocExitMap(loadSlocExitMap());
   }, []);
+
+  const syncAiFormFromConfig = (cfg: PublicAiSettings) => {
+    setAiConfig(cfg);
+    setAiProvider(cfg.provider);
+    setAiModel(cfg.model);
+    setAiBaseUrl(cfg.baseUrl);
+    setAiEnabled(cfg.enabled);
+    setAiClearKey(false);
+  };
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    setAiLoading(true);
+    fetch('/api/admin/ai-settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data?.config) return;
+        syncAiFormFromConfig(data.config);
+        setAiHealth(data.health ?? data.config.lastCheck ?? null);
+      })
+      .catch(() => { /* ignore */ })
+      .finally(() => {
+        if (active) setAiLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleSelectAiProvider = (nextProvider: AiProviderId) => {
+    const defaults = AI_PROVIDER_DEFAULTS[nextProvider];
+    setAiProvider(nextProvider);
+    setAiModel(defaults.defaultModel);
+    setAiBaseUrl(defaults.baseUrl);
+    setAiApiKey('');
+    setAiClearKey(false);
+    setAiError('');
+  };
+
+  const handleTestAi = async (useFormValues: boolean) => {
+    setAiChecking(true);
+    setAiError('');
+    try {
+      const payload = useFormValues
+        ? {
+            provider: aiProvider,
+            model: aiModel,
+            baseUrl: aiBaseUrl,
+            apiKey: aiApiKey || undefined,
+            clearApiKey: aiClearKey,
+            enabled: aiEnabled,
+          }
+        : {};
+      const res = await fetch('/api/admin/ai-settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengecek status API AI');
+      if (data.config) setAiConfig(data.config);
+      if (data.health) setAiHealth(data.health);
+    } catch (e: unknown) {
+      setAiError(e instanceof Error ? e.message : 'Gagal menghubungi server');
+    } finally {
+      setAiChecking(false);
+    }
+  };
+
+  const handleSaveAi = async () => {
+    setAiSaving(true);
+    setAiError('');
+    try {
+      const res = await fetch('/api/admin/ai-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: aiProvider,
+          model: aiModel,
+          baseUrl: aiBaseUrl,
+          apiKey: aiApiKey || undefined,
+          clearApiKey: aiClearKey,
+          enabled: aiEnabled,
+          testAfterSave: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan konfigurasi AI');
+      if (data.config) syncAiFormFromConfig(data.config);
+      if (data.health) setAiHealth(data.health);
+      setAiApiKey('');
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e: unknown) {
+      setAiError(e instanceof Error ? e.message : 'Gagal menyimpan pengaturan AI');
+    } finally {
+      setAiSaving(false);
+    }
+  };
+
+  const getAiStatusMeta = () => {
+    if (aiChecking) {
+      return {
+        label: 'Mengecek Koneksi...',
+        pillClass: 'bg-blue-50 text-blue-600 border-blue-200',
+        dotClass: 'bg-blue-500 animate-ping',
+        bannerClass: 'bg-blue-50/70 border-blue-200 text-blue-900',
+      };
+    }
+    if (aiConfig && !aiConfig.enabled) {
+      return {
+        label: 'Dinonaktifkan',
+        pillClass: 'bg-amber-50 text-amber-700 border-amber-200',
+        dotClass: 'bg-amber-500',
+        bannerClass: 'bg-amber-50/80 border-amber-200 text-amber-900',
+      };
+    }
+    if (!aiHealth) {
+      return {
+        label: aiLoading ? 'Memuat...' : 'Belum Dicek',
+        pillClass: 'bg-slate-100 text-slate-600 border-slate-200',
+        dotClass: 'bg-slate-400',
+        bannerClass: 'bg-slate-50 border-slate-200 text-slate-700',
+      };
+    }
+    if (aiHealth.ok) {
+      return {
+        label: aiHealth.latencyMs !== null ? `Online · ${aiHealth.latencyMs} ms` : 'Online',
+        pillClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        dotClass: 'bg-emerald-500',
+        bannerClass: 'bg-emerald-50/80 border-emerald-200 text-emerald-900',
+      };
+    }
+    const statusLabelMap: Record<string, string> = {
+      auth_error: 'Mati · Key Invalid',
+      rate_limit: 'Limit / Kuota Habis',
+      model_error: 'Model Error',
+      timeout: 'Mati · Timeout',
+      missing_key: 'Key Kosong',
+      disabled: 'Dinonaktifkan',
+      down: 'API Mati / Error',
+    };
+    return {
+      label: statusLabelMap[aiHealth.status] || 'API Mati / Error',
+      pillClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      dotClass: 'bg-rose-500',
+      bannerClass: 'bg-rose-50/80 border-rose-200 text-rose-900',
+    };
+  };
+
+  const aiStatusMeta = getAiStatusMeta();
 
   const handleSavePassword = async () => {
     if (!newPassword || newPassword.length < 6) {
@@ -467,6 +659,69 @@ export default function SettingsPage() {
               Ubah password untuk akun Anda.
             </p>
           </motion.div>
+
+          {isAdmin && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ ease: easeOut, delay: 0.3 }}
+              onClick={() => {
+                setAiError('');
+                setAiApiKey('');
+                if (aiConfig) syncAiFormFromConfig(aiConfig);
+                setActiveModal('ai');
+              }}
+              className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-cyan-300 transition-all group flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-start justify-between gap-2 mb-4">
+                  <div className="w-10 h-10 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-xl flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform shrink-0">
+                    <Bot size={18} className="text-white" />
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${aiStatusMeta.pillClass}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${aiStatusMeta.dotClass}`} />
+                    {aiStatusMeta.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 mb-1">
+                  <h3 className="text-sm font-bold text-slate-900">API AI (Eko)</h3>
+                  <span className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
+                    Admin
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
+                  Kelola provider, API key &amp; pantau apakah server AI aktif atau mati ({aiConfig ? `${AI_PROVIDER_DEFAULTS[aiConfig.provider].label} · ${aiConfig.model}` : 'Groq Cloud'}).
+                </p>
+                {aiHealth && !aiHealth.ok && (
+                  <p className="mt-2 text-[10.5px] font-medium text-rose-600 line-clamp-2">
+                    {aiHealth.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400 font-medium truncate">
+                  {aiHealth?.checkedAt
+                    ? `Dicek ${new Date(aiHealth.checkedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB`
+                    : 'Klik untuk atur & tes'}
+                </span>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTestAi(false);
+                  }}
+                  disabled={aiChecking}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <RefreshCw size={11} className={aiChecking ? 'animate-spin' : ''} />
+                  {aiChecking ? 'Cek...' : 'Cek Status'}
+                </button>
+              </div>
+            </motion.div>
+          )}
         </div>
 
         {/* ─── Modal: Kapasitas Gudang ─── */}
@@ -1100,6 +1355,256 @@ export default function SettingsPage() {
             </button>
           </div>
         </SettingsModal>
+
+        {/* ─── Modal: Pengaturan & Status API AI (Admin Only) ─── */}
+        {isAdmin && (
+          <SettingsModal
+            open={activeModal === 'ai'}
+            onClose={() => setActiveModal(null)}
+            title="Pengaturan & Status API AI"
+            subtitle="Konfigurasi provider LLM Eko AI dan pantau kesehatan koneksi API secara langsung."
+          >
+            <div className="p-6 space-y-5 bg-slate-50/40">
+              {/* Live Health Banner */}
+              <div className={`rounded-xl border p-4 ${aiStatusMeta.bannerClass}`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2 rounded-lg bg-white/80 border border-black/5 shrink-0 mt-0.5">
+                      {aiHealth && !aiHealth.ok && aiEnabled ? (
+                        <AlertTriangle size={16} className="text-rose-600" />
+                      ) : (
+                        <Activity size={16} className={aiHealth?.ok ? 'text-emerald-600' : 'text-slate-600'} />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold uppercase tracking-wider">
+                          Status: {aiStatusMeta.label}
+                        </span>
+                        {aiHealth?.statusCode && (
+                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/80 border border-black/10">
+                            HTTP {aiHealth.statusCode}
+                          </span>
+                        )}
+                        {aiHealth?.source && (
+                          <span className="text-[10px] font-medium opacity-75">
+                            · {aiHealth.source === 'chat' ? 'Terdeteksi dari Chat User' : 'Tes Koneksi Manual'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs mt-1 leading-relaxed break-words">
+                        {aiHealth?.message || 'Belum ada riwayat pengecekan. Klik "Tes Koneksi" untuk mengecek apakah API AI aktif atau mati.'}
+                      </p>
+                      {aiHealth?.checkedAt && (
+                        <p className="text-[10.5px] opacity-75 mt-1 font-mono">
+                          Terakhir dicek: {new Date(aiHealth.checkedAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB · {aiHealth.provider.toUpperCase()} ({aiHealth.model})
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleTestAi(true)}
+                    disabled={aiChecking}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-200 hover:bg-slate-50 shadow-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} className={aiChecking ? 'animate-spin' : ''} />
+                    {aiChecking ? 'Menguji...' : 'Tes Koneksi'}
+                  </button>
+                </div>
+              </div>
+
+              {aiError && (
+                <div className="p-3 bg-rose-50 text-rose-700 rounded-lg text-xs font-semibold border border-rose-200">
+                  {aiError}
+                </div>
+              )}
+
+              {/* Enable / Disable Toggle */}
+              <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-white border border-slate-200">
+                <div className="flex items-center gap-3">
+                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${aiEnabled ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'}`}>
+                    <Power size={16} />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">Aktifkan Asisten Eko AI</div>
+                    <div className="text-[11px] text-slate-400">
+                      Jika dimatikan, tombol chat user tetap aman namun tidak mengirim request ke API AI.
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAiEnabled((v) => !v)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                    aiEnabled
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
+                  }`}
+                >
+                  {aiEnabled ? 'Aktif' : 'Nonaktif'}
+                </button>
+              </div>
+
+              {/* Provider Selector */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                  Provider AI
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {(['groq', 'google', 'openai', 'custom'] as AiProviderId[]).map((pid) => {
+                    const selected = aiProvider === pid;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => handleSelectAiProvider(pid)}
+                        className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          selected
+                            ? 'bg-blue-50 border-blue-400 text-blue-800 shadow-sm'
+                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{AI_PROVIDER_DEFAULTS[pid].label}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                          {AI_PROVIDER_DEFAULTS[pid].defaultModel || 'Endpoint custom'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Model & Base URL */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                    Model ID
+                  </label>
+                  <input
+                    type="text"
+                    value={aiModel}
+                    onChange={(e) => setAiModel(e.target.value)}
+                    placeholder={AI_PROVIDER_DEFAULTS[aiProvider].defaultModel || 'nama-model'}
+                    className="w-full text-xs font-mono font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                  />
+                  {AI_PROVIDER_DEFAULTS[aiProvider].models.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {AI_PROVIDER_DEFAULTS[aiProvider].models.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setAiModel(preset)}
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                            aiModel === preset
+                              ? 'bg-blue-600 text-white border-blue-600'
+                              : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {aiProvider !== 'google' && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                      Base URL Endpoint
+                    </label>
+                    <input
+                      type="url"
+                      value={aiBaseUrl}
+                      onChange={(e) => setAiBaseUrl(e.target.value)}
+                      placeholder="https://api.groq.com/openai/v1"
+                      className="w-full text-xs font-mono font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    />
+                    <p className="text-[10.5px] text-slate-400 mt-1.5">
+                      Kosongkan untuk default {AI_PROVIDER_DEFAULTS[aiProvider].label}.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* API Key Input */}
+              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                    <KeyRound size={12} /> API Key ({AI_PROVIDER_DEFAULTS[aiProvider].envVarHint})
+                  </label>
+                  <span className="text-[10.5px] font-mono text-slate-500">
+                    {aiClearKey
+                      ? 'Akan kembali ke default .env'
+                      : aiConfig?.provider === aiProvider && aiConfig.keySource !== 'none'
+                      ? `Aktif (${aiConfig.keySource === 'custom' ? 'Custom DB' : 'Server .env'}): ${aiConfig.maskedKey}`
+                      : 'Belum ada key tersimpan untuk provider ini'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type={showAiKey ? 'text' : 'password'}
+                      value={aiApiKey}
+                      onChange={(e) => {
+                        setAiApiKey(e.target.value);
+                        if (e.target.value) setAiClearKey(false);
+                      }}
+                      autoComplete="new-password"
+                      placeholder={
+                        aiConfig?.provider === aiProvider && aiConfig.keySource !== 'none'
+                          ? 'Kosongkan jika tetap pakai key aktif, atau isi key baru...'
+                          : 'Tempel API key di sini...'
+                      }
+                      className="w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg pl-3 pr-9 py-2 outline-none focus:bg-white focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAiKey((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      aria-label={showAiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                    >
+                      {showAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+
+                  {aiConfig?.hasCustomKey && aiConfig.provider === aiProvider && !aiClearKey && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiClearKey(true);
+                        setAiApiKey('');
+                      }}
+                      className="px-3 py-2 rounded-lg text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer shrink-0"
+                    >
+                      Reset ke .env
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-2 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAi}
+                disabled={aiSaving || aiChecking}
+                className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-4 py-2 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+              >
+                <Save size={12} />
+                {aiSaving ? 'Menyimpan & Menguji...' : 'Simpan & Tes Koneksi'}
+              </button>
+            </div>
+          </SettingsModal>
+        )}
 
       </div>
     </div>

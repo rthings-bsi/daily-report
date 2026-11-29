@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { aggregateSessionData, deduplicateMovements, toDbMovementSummary } from "@/lib/aggregation";
-import { filterByGudang, filterByGudangList, getGudangPrefix } from "@/lib/gudang";
+import {
+  preparePreSummarizedUpload,
+  filterPreSummarizedByGudang,
+  serializeCompactMovements,
+  serializeCompactStockCards,
+  toDbMovementSummary,
+  PreSummarizedUploadPayload,
+} from "@/lib/aggregation";
 import { buildGudangWhere, requireUserContext, requirePermission, respondError } from "@/lib/api-helpers";
 import { invalidateTrendCache } from "./trend/route";
 import { invalidateAggregateCache } from "./aggregate/route";
@@ -64,60 +70,45 @@ export async function POST(req: NextRequest) {
   invalidateRepairPackingCache();
 
   const body = await req.json();
-  const { label, dateStr, fileName, movements, stocks, stockCards } = body;
+  const { label, dateStr, fileName } = body;
 
-  
   try {
-    let filteredMovements = movements;
-    let filteredStocks = stocks;
-    let filteredStockCards = stockCards;
-
     const isMerger = ctx.roleScope === 'merger' && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
 
-    // Securely filter incoming data so users only save their authorized gudangs
+    // Normalize both pre-summarized client uploads AND fallback raw uploads
+    // through the exact same autosum + authorization pipeline.
+    let pre: Omit<PreSummarizedUploadPayload, 'preSummarized'> = body.preSummarized
+      ? {
+          movementSummaries: Array.isArray(body.movementSummaries) ? body.movementSummaries : [],
+          stockSummaries: Array.isArray(body.stockSummaries) ? body.stockSummaries : [],
+          detailMovements: Array.isArray(body.detailMovements) ? body.detailMovements : [],
+          pipaNcCards: Array.isArray(body.pipaNcCards) ? body.pipaNcCards : [],
+          customerStockSummaries: Array.isArray(body.customerStockSummaries) ? body.customerStockSummaries : [],
+          stats: body.stats,
+        }
+      : preparePreSummarizedUpload({
+          movements: Array.isArray(body.movements) ? body.movements : [],
+          stocks: Array.isArray(body.stocks) ? body.stocks : [],
+          stockCards: Array.isArray(body.stockCards) ? body.stockCards : [],
+        });
+
+    // Enforce authorized gudang scoping server-side before saving
     if (!ctx.isAdmin && ctx.roleScope !== 'global') {
       if (isMerger) {
-        const assignedIds = ctx.mergerGudangIds!;
-        filteredMovements = filterByGudangList(movements, assignedIds);
-        const prefixes = assignedIds.map(getGudangPrefix).filter(Boolean);
-        filteredStocks = stocks.filter((s: any) => {
-          const sloc = (s.sloc || '').toUpperCase();
-          return prefixes.some((p) => sloc.startsWith(p)) || s.status === 'Sloc Penampungan';
-        });
-        if (filteredStockCards) {
-          filteredStockCards = filteredStockCards.filter((sc: any) => {
-            const sloc = (sc.sloc || '').toUpperCase();
-            return prefixes.some((p) => sloc.startsWith(p)) || sc.status === 'Sloc Penampungan';
-          });
-        }
+        pre = filterPreSummarizedByGudang(pre, ctx.mergerGudangIds!);
       } else if (ctx.gudangId) {
-        filteredMovements = filterByGudang(movements, ctx.gudangId);
-        const prefix = getGudangPrefix(ctx.gudangId);
-        filteredStocks = stocks.filter((s: any) => {
-          const sloc = (s.sloc || '').toUpperCase();
-          return sloc.startsWith(prefix) || s.status === 'Sloc Penampungan';
-        });
-        if (filteredStockCards) {
-          filteredStockCards = filteredStockCards.filter((sc: any) => {
-            const sloc = (sc.sloc || '').toUpperCase();
-            return sloc.startsWith(prefix) || sc.status === 'Sloc Penampungan';
-          });
-        }
+        pre = filterPreSummarizedByGudang(pre, [ctx.gudangId]);
       }
     }
 
     const {
       movementSummaries,
       stockSummaries,
-      rawMovements,
-      rawStocks,
+      detailMovements,
+      pipaNcCards,
+      customerStockSummaries,
       stats,
-      stockCardsJson,
-    } = aggregateSessionData({
-      movements: filteredMovements,
-      stocks: filteredStocks,
-      stockCards: filteredStockCards
-    });
+    } = pre;
 
     const gudangId = isMerger
       ? (ctx.gudangId ?? ctx.mergerGudangIds![0] ?? null)
@@ -133,16 +124,19 @@ export async function POST(req: NextRequest) {
         fileName: fileName ?? null,
         gudangId,
         gudangIds,
-        stockCards: stockCardsJson,
+        stockCards: serializeCompactStockCards(pipaNcCards, customerStockSummaries),
         stats: JSON.stringify(stats),
-        rawMovements: JSON.stringify(rawMovements),
-        rawStocks: JSON.stringify(rawStocks),
+        rawMovements: serializeCompactMovements(detailMovements),
+        rawStocks: null, // Pre-summed into stockSummaries; never store raw stock rows
         movementSummaries: { create: movementSummaries.map(toDbMovementSummary) },
         stockSummaries: { create: stockSummaries },
       },
     });
 
-    return NextResponse.json({ reportSessionId: reportSession.reportSessionId });
+    return NextResponse.json({
+      reportSessionId: reportSession.reportSessionId,
+      stats,
+    });
   } catch (err) {
     return respondError(err);
   }
@@ -182,6 +176,10 @@ export async function DELETE(req: NextRequest) {
     const result = await prisma.reportSession.deleteMany({
       where: whereClause,
     });
+
+    invalidateTrendCache();
+    invalidateAggregateCache();
+    invalidateRepairPackingCache();
 
     return NextResponse.json({ ok: true, deletedCount: result.count });
   } catch (err) {

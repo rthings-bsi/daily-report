@@ -8,12 +8,14 @@ import {
 import { motion } from 'framer-motion';
 import { TrendingUp, Box, Warehouse, AlertTriangle, CheckCircle, Edit3, Save } from 'lucide-react';
 import { useTheme } from './ThemeProvider';
+import { CustomerStockSummary, movementSummariesToProcessedMovements } from '@/lib/aggregation';
 
 interface StockItem {
   sloc: string | null;
   quantity: number;
   tonnage: number;
   status: string;
+  itemCount?: number;
 }
 
 interface MovementItem {
@@ -25,6 +27,7 @@ interface MovementItem {
   dateStr: string;
   storageLocation?: string;
   userName?: string;
+  totalCount?: number;
 }
 
 interface StockCardDisplay {
@@ -56,6 +59,7 @@ interface SessionData {
   stocks: StockItem[];
   movements: MovementItem[];
   stockCards?: StockCardDisplay[];
+  customerStockSummaries?: CustomerStockSummary[];
 }
 
 interface GudangData {
@@ -148,7 +152,7 @@ export default function AnalyticsDashboard() {
     // Create a local function inside useEffect
     const fetchSessionData = async () => {
       try {
-        const r = await fetch(`/api/reports/${selectedId}?detail=true`);
+        const r = await fetch(`/api/reports/${selectedId}`);
         const d = await r.json();
 
         if (!active) return;
@@ -159,15 +163,21 @@ export default function AnalyticsDashboard() {
           return { ...s, tonnage: t };
         });
 
+        const rawMovs = d.movements && d.movements.length > 0
+          ? d.movements
+          : movementSummariesToProcessedMovements(d.movementSummaries || []);
+
         setData({
           reportSessionId: d.reportSessionId,
           label: d.label,
           stocks: stocks,
-          movements: (d.movements || []).map((m: any) => ({
+          movements: rawMovs.map((m: any) => ({
             ...m,
             quantity: m.quantity || 0,
+            totalCount: m.totalCount ?? 1,
           })),
           stockCards: d.stockCards || [],
+          customerStockSummaries: d.customerStockSummaries || [],
         });
       } catch {
         // error handling
@@ -201,7 +211,7 @@ export default function AnalyticsDashboard() {
       const key = gudangNameFromSloc(s.sloc);
       const prev = map.get(key) || { stock: 0, items: 0 };
       const t = s.tonnage || 0;
-      map.set(key, { stock: prev.stock + t, items: prev.items + 1 });
+      map.set(key, { stock: prev.stock + t, items: prev.items + (s.itemCount ?? 1) });
     });
     return Array.from(map.entries()).map(([name, val]) => {
       const cap = capacityMap[name] || DEFAULT_CAPACITIES[name] || Math.round(val.stock * 1.3);
@@ -218,6 +228,15 @@ export default function AnalyticsDashboard() {
   }, [data, capacityMap]);
 
   const movementSummary = useMemo(() => {
+    if (data?.customerStockSummaries && data.customerStockSummaries.length > 0) {
+      let total = 0, fast = 0, slow = 0;
+      for (const cs of data.customerStockSummaries) {
+        total += cs.n || 0;
+        if (cs.p === 'FAST') fast += cs.n || 0;
+        else if (cs.p === 'SLOW') slow += cs.n || 0;
+      }
+      return { fast, slow, total };
+    }
     if (data?.stockCards && data.stockCards.length > 0) {
       const total = data.stockCards.length;
       const fast = data.stockCards.filter(s => (s.pasm || '').toUpperCase() === 'FAST').length;
@@ -225,7 +244,7 @@ export default function AnalyticsDashboard() {
       return { fast, slow, total };
     }
     return { fast: 0, slow: 0, total: 0 };
-  }, [data?.stockCards]);
+  }, [data?.customerStockSummaries, data?.stockCards]);
 
   const stockDistribution = useMemo(() => {
     if (!gudangData.length) return [];
@@ -241,19 +260,33 @@ export default function AnalyticsDashboard() {
   }, [gudangData]);
 
   const movementTypeData = useMemo(() => {
-    const total = enabledMovements.length;
-    if (total === 0) return [];
+    if (enabledMovements.length === 0) return [];
     const map = new Map<string, number>();
+    let total = 0;
     enabledMovements.forEach(m => {
       const key = m.group || m.moveType || 'Unknown';
-      map.set(key, (map.get(key) || 0) + 1);
+      const cnt = m.totalCount ?? 1;
+      total += cnt;
+      map.set(key, (map.get(key) || 0) + cnt);
     });
+    if (total === 0) return [];
     return Array.from(map.entries())
       .map(([name, value]) => ({ name, value, pct: total > 0 ? Math.round((value / total) * 100) : 0 }))
       .sort((a, b) => b.value - a.value);
   }, [enabledMovements]);
 
   const customerStockTop5 = useMemo(() => {
+    if (data?.customerStockSummaries?.length) {
+      const grouped: Record<string, number> = {};
+      for (const cs of data.customerStockSummaries) {
+        const customer = cs.cu || 'Unknown';
+        grouped[customer] = (grouped[customer] || 0) + (cs.eom || 0);
+      }
+      return Object.entries(grouped)
+        .map(([name, value]) => ({ name, value: Math.round(value / 100) / 10 }))
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 5);
+    }
     if (!data?.stockCards?.length) return [];
     const grouped: Record<string, number> = {};
     for (const sc of data.stockCards) {
@@ -264,7 +297,7 @@ export default function AnalyticsDashboard() {
       .map(([name, value]) => ({ name, value: Math.round(value / 100) / 10 }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 5);
-  }, [data?.stockCards]);
+  }, [data?.customerStockSummaries, data?.stockCards]);
 
   const saveCapacity = (name: string, val: number) => {
     const next = { ...capacityMap, [name]: val };

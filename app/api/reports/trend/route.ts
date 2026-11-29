@@ -1,21 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getGudangPrefix, filterByGudang, filterByGudangList, removeInternalTfSloc, reclassify311 } from "@/lib/gudang";
+import {
+  filterByGudang,
+  filterByGudangList,
+  gudangFromSloc,
+  reclassify311,
+  removeInternalTfSloc,
+} from "@/lib/gudang";
 import { requireUserContext, respondError } from "@/lib/api-helpers";
-import { deduplicateMovements, RawMovementRow } from "@/lib/aggregation";
+import {
+  deduplicateMovements,
+  isV2Stats,
+  RawMovementRow,
+  unpackCompactMovements,
+} from "@/lib/aggregation";
 import { getShiftFromTime, getOperationalDateStr } from "@/lib/excel-parser";
 
-// GET /api/reports/trend?gudang=13&start=2026-08-01&end=2026-08-14 — return the trend of Masuk/Keluar.
-
-// Cache hasil trend per (gudang, start, end). Data laporan hanya berubah saat
-// upload baru, jadi TTL 60 detik aman dan membuat filter tanggal terasa instan
-// (request pertama tetap lambat karena transfer rawMovements, tapi yang berikutnya
-// langsung dari memory).
 const trendCache = new Map<string, { data: unknown; expiresAt: number }>();
 const TREND_CACHE_TTL_MS = 60_000;
 
-// Dipanggil dari route upload supaya data trend yang baru di-upload langsung terlihat
-// (cache lama dibuang, request berikutnya dihitung ulang).
 export function invalidateTrendCache() {
   trendCache.clear();
 }
@@ -27,25 +30,27 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
 
-    const requestedGudang = searchParams.get('gudang');
-    const start = searchParams.get('start');
-    const end = searchParams.get('end');
-    const shift = searchParams.get('shift');
+    const requestedGudang = searchParams.get("gudang");
+    const start = searchParams.get("start");
+    const end = searchParams.get("end");
+    const shift = searchParams.get("shift");
     const shiftNum = shift ? Number(shift) : null;
-    const isMerger = ctx.roleScope === 'merger' && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
-    const effectiveGudang = (ctx.isAdmin || ctx.roleScope === 'global' || isMerger)
-      ? (requestedGudang ? Number(requestedGudang) : null)
-      : ctx.gudangId;
+    const isMerger = ctx.roleScope === "merger" && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
+    const effectiveGudang =
+      ctx.isAdmin || ctx.roleScope === "global" || isMerger
+        ? requestedGudang
+          ? Number(requestedGudang)
+          : null
+        : ctx.gudangId;
 
-    // ── Cache check (hanya setelah auth, supaya tidak ada cache lintas user) ──
-    const cacheKey = `${ctx.userId ?? 'anon'}|${effectiveGudang ?? 'all'}|${start ?? ''}|${end ?? ''}|${shift ?? ''}`;
+    const cacheKey = `${ctx.userId ?? "anon"}|${effectiveGudang ?? "all"}|${start ?? ""}|${end ?? ""}|${shift ?? ""}`;
     const cached = trendCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return NextResponse.json(cached.data);
     }
 
     let gudangWhere: Record<string, unknown> = {};
-    if (ctx.isAdmin || ctx.roleScope === 'global') {
+    if (ctx.isAdmin || ctx.roleScope === "global") {
       gudangWhere = effectiveGudang
         ? { OR: [{ gudangId: effectiveGudang }, { gudangId: null }, { gudangIds: { contains: String(effectiveGudang) } }] }
         : {};
@@ -62,26 +67,26 @@ export async function GET(request: NextRequest) {
         };
       }
     } else {
-      gudangWhere = ctx.gudangId === null
-        ? { gudangId: null }
-        : { OR: [{ gudangId: ctx.gudangId }, { gudangId: null }, { gudangIds: { contains: String(ctx.gudangId) } }] };
+      gudangWhere =
+        ctx.gudangId === null
+          ? { gudangId: null }
+          : { OR: [{ gudangId: ctx.gudangId }, { gudangId: null }, { gudangIds: { contains: String(ctx.gudangId) } }] };
     }
 
-    let sessions: {
-      dateStr: string;
-      gudangId: number | null;
-      createdAt: Date;
-      rawMovements: string | null;
-    }[];
+    const summaryWhere = {
+      ...(start || end
+        ? {
+            dateStr: {
+              ...(start ? { gte: start } : {}),
+              ...(end ? { lte: end } : {}),
+            },
+          }
+        : {}),
+      ...(shiftNum ? { shift: shiftNum } : {}),
+    };
 
+    let candidateSessionIds: string[] | undefined;
     if (start || end) {
-      // OPTIMIZATION: pilih session lewat movementSummaries (indexed by dateStr, query < 1s)
-      // alih-alih menarik rawMovements SEMUA session dalam buffer +/- 7 hari (ratusan MB JSON).
-      // movementSummaries.dateStr = tanggal transaksi asli (bukan tanggal representatif session),
-      // jadi ini presisi — session yang tidak punya data di rentang tidak akan di-parse sama sekali.
-      // Pipeline raw (dedup/removeInternalTfSloc/reclassify311) tetap dijalankan penuh di bawah
-      // supaya angkanya identik dengan KPI cards.
-      const t0 = Date.now();
       const inRange = await prisma.movementSummary.findMany({
         where: {
           dateStr: {
@@ -92,13 +97,8 @@ export async function GET(request: NextRequest) {
         distinct: ["reportSessionId"],
         select: { reportSessionId: true },
       });
-      console.log(`[trend] summary preselect took ${((Date.now() - t0) / 1000).toFixed(1)}s, ${inRange.length} sessions in range`);
-
       const idSet = new Set(inRange.map((r) => r.reportSessionId));
 
-      // Fallback: session legacy yang punya rawMovements tapi TIDAK punya
-      // movementSummaries sama sekali (mis. upload lama / gagal summary).
-      // Tanpa ini, datanya bakal hilang dari trend padahal masih ada di raw.
       const dateFilter: Record<string, string> = {};
       if (start) {
         const d = new Date(start);
@@ -121,111 +121,195 @@ export async function GET(request: NextRequest) {
       });
       for (const s of noSummarySessions) idSet.add(s.reportSessionId);
 
-      const ids = Array.from(idSet);
-
-      if (ids.length === 0) {
+      candidateSessionIds = Array.from(idSet);
+      if (candidateSessionIds.length === 0) {
         return NextResponse.json([]);
       }
-
-      sessions = await prisma.reportSession.findMany({
-        where: { ...gudangWhere, reportSessionId: { in: ids }, rawMovements: { not: null } },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          dateStr: true,
-          gudangId: true,
-          createdAt: true,
-          rawMovements: true,
-        },
-      });
-    } else {
-      sessions = await prisma.reportSession.findMany({
-        where: { ...gudangWhere, rawMovements: { not: null } },
-        select: {
-          dateStr: true,
-          gudangId: true,
-          createdAt: true,
-          rawMovements: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 200, // Process recent sessions just like aggregate API
-      });
     }
 
-    // Ambil sesi terbaru untuk tiap gudang pada tanggal yang sama
+    const rawSessions = await prisma.reportSession.findMany({
+      where: {
+        ...gudangWhere,
+        ...(candidateSessionIds ? { reportSessionId: { in: candidateSessionIds } } : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      take: candidateSessionIds ? undefined : 200,
+      select: {
+        reportSessionId: true,
+        dateStr: true,
+        gudangId: true,
+        createdAt: true,
+        stats: true,
+        movementSummaries: {
+          where: summaryWhere,
+          select: {
+            dateStr: true,
+            shift: true,
+            moveType: true,
+            description: true,
+            storageLocation: true,
+            userGudang: true,
+            group: true,
+            totalQuantity: true,
+          },
+        },
+      },
+    });
+
+    // Latest snapshot per (gudangId, session.dateStr)
     const seenGudangDate = new Set<string>();
-    const deduplicatedSessions: typeof sessions = [];
-    for (const s of sessions) {
-      const key = `${s.gudangId ?? 'global'}_${s.dateStr}`;
-      if (!seenGudangDate.has(key)) {
-        seenGudangDate.add(key);
-        deduplicatedSessions.push(s);
-      }
-    }
-    sessions = deduplicatedSessions;
+    const sessions = rawSessions.filter((s) => {
+      const key = `${s.gudangId ?? "global"}_${s.dateStr}`;
+      if (seenGudangDate.has(key)) return false;
+      seenGudangDate.add(key);
+      return true;
+    });
 
-    let allRawMovements: any[] = [];
-
-    // Gabungkan semua movements dari semua session yang valid.
-    // Movements di luar rentang tanggal langsung dibuang SAAT parsing (sebelum
-    // dedup / removeInternalTfSloc / reclassify) supaya array yang diproses
-    // jauh lebih kecil → query tidak menahan koneksi DB berlama-lama.
-    // Aman: semua pass berikutnya (dedup, removeInternalTfSloc, reclassify311)
-    // bekerja per-row, dan pasangan internal TF selalu berada di tanggal yang sama.
+    // Identify local gudangs per date so overlapping global rows are excluded
+    const localUploadsByDate = new Map<string, Set<number>>();
     for (const s of sessions) {
-      if (!s.rawMovements) continue;
-      const raw = JSON.parse(s.rawMovements) as RawMovementRow[];
-      for (const m of raw) {
-        const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
-        const sShift = m.shift || (m.entryTime ? getShiftFromTime(m.entryTime) : undefined);
-        if (start && opDate && opDate < start) continue;
-        if (end && opDate && opDate > end) continue;
-        if (shiftNum && sShift !== shiftNum) continue;
-        allRawMovements.push({ ...m, dateStr: opDate, shift: sShift });
+      if (s.gudangId !== null && s.gudangId !== undefined) {
+        const markDate = (dStr: string) => {
+          if (!dStr) return;
+          if (!localUploadsByDate.has(dStr)) localUploadsByDate.set(dStr, new Set<number>());
+          localUploadsByDate.get(dStr)!.add(s.gudangId!);
+        };
+        markDate(s.dateStr);
+        for (const ms of s.movementSummaries) markDate(ms.dateStr);
       }
     }
 
-    // Identik dengan langkah di aggregate/route.ts
-    if (effectiveGudang !== null) {
-      allRawMovements = filterByGudang(allRawMovements, effectiveGudang);
-    } else if (isMerger) {
-      allRawMovements = filterByGudangList(allRawMovements, ctx.mergerGudangIds!);
+    // Pull legacy rawMovements ONLY for sessions predating v2 schema
+    const legacyIds = sessions.filter((s) => !isV2Stats(s.stats)).map((s) => s.reportSessionId);
+    const legacyRawMap = new Map<string, RawMovementRow[]>();
+    if (legacyIds.length > 0) {
+      const legacySessions = await prisma.reportSession.findMany({
+        where: { reportSessionId: { in: legacyIds } },
+        select: { reportSessionId: true, rawMovements: true },
+      });
+      for (const ls of legacySessions) {
+        if (ls.rawMovements) {
+          legacyRawMap.set(ls.reportSessionId, unpackCompactMovements(ls.rawMovements));
+        }
+      }
     }
 
-    allRawMovements = deduplicateMovements(allRawMovements as any);
-    allRawMovements = removeInternalTfSloc(allRawMovements);
+    // Combine v2 MovementSummaries + legacy raw rows into date buckets
+    type TrendCandidate = {
+      dateStr: string;
+      moveType: string;
+      description: string;
+      group: string;
+      storageLocation?: string;
+      userName?: string;
+      quantity: number;
+    };
 
-    // Lakukan klasifikasi MVT 311 karena raw belum mengkategorikan group "Masuk/Keluar" untuk 311 sesuai tujuan
+    const candidates: TrendCandidate[] = [];
+    const seenScopeTxDate = new Set<string>();
+    const legacyRowsForDedup: any[] = [];
+
+    for (const s of sessions) {
+      const isGlobal = s.gudangId === null || s.gudangId === undefined;
+      const scopeKey = String(s.gudangId ?? "global");
+
+      if (isV2Stats(s.stats)) {
+        const datesInSession = new Set<string>();
+        for (const ms of s.movementSummaries) {
+          const scopeDateKey = `${scopeKey}_${ms.dateStr}`;
+          if (seenScopeTxDate.has(scopeDateKey)) continue;
+          datesInSession.add(scopeDateKey);
+
+          if (isGlobal) {
+            const uploadSet = localUploadsByDate.get(ms.dateStr);
+            if (uploadSet) {
+              const slocGudang = gudangFromSloc(ms.storageLocation ?? null);
+              if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
+            }
+          }
+
+          candidates.push({
+            dateStr: ms.dateStr,
+            moveType: ms.moveType,
+            description: ms.description,
+            group: ms.group,
+            storageLocation: ms.storageLocation || "",
+            userName: ms.userGudang ? `GUDANG${ms.userGudang}` : "",
+            quantity: ms.totalQuantity,
+          });
+        }
+        for (const k of datesInSession) seenScopeTxDate.add(k);
+      } else {
+        const raw = legacyRawMap.get(s.reportSessionId) || [];
+        for (const m of raw) {
+          const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
+          const sShift = m.shift || (m.entryTime ? getShiftFromTime(m.entryTime) : undefined);
+          if (start && opDate && opDate < start) continue;
+          if (end && opDate && opDate > end) continue;
+          if (shiftNum && sShift !== shiftNum) continue;
+          if (isGlobal) {
+            const uploadSet = localUploadsByDate.get(opDate);
+            if (uploadSet) {
+              const slocGudang = gudangFromSloc(m.storageLocation ?? null);
+              if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
+            }
+          }
+          legacyRowsForDedup.push({ ...m, dateStr: opDate, shift: sShift });
+        }
+      }
+    }
+
+    if (legacyRowsForDedup.length > 0) {
+      const dedupedLegacy = deduplicateMovements(legacyRowsForDedup as RawMovementRow[]);
+      const cleanLegacy = removeInternalTfSloc(
+        dedupedLegacy.map((m) => ({
+          ...m,
+          storageLocation: m.storageLocation ?? undefined,
+          userName: m.userName ?? undefined,
+        }))
+      );
+      for (const m of cleanLegacy) {
+        candidates.push({
+          dateStr: m.dateStr,
+          moveType: m.moveType,
+          description: m.description,
+          group: m.group,
+          storageLocation: m.storageLocation || "",
+          userName: m.userName || "",
+          quantity: m.quantity,
+        });
+      }
+    }
+
+    let filtered = candidates;
     if (effectiveGudang !== null) {
-      allRawMovements = reclassify311(allRawMovements, effectiveGudang);
+      filtered = filterByGudang(filtered, effectiveGudang);
     } else if (isMerger) {
-      allRawMovements = allRawMovements.map(m => {
-        if (m.moveType !== '311' || m.group !== 'Transfer') return m;
+      filtered = filterByGudangList(filtered, ctx.mergerGudangIds!);
+    }
+
+    if (effectiveGudang !== null) {
+      filtered = reclassify311(filtered, effectiveGudang);
+    } else if (isMerger) {
+      filtered = filtered.map((m) => {
+        if (m.moveType !== "311" || m.group !== "Transfer") return m;
         return m.quantity < 0
-          ? { ...m, description: 'TF Sloc Out', group: 'Keluar' }
-          : { ...m, description: 'TF Sloc In', group: 'Masuk' };
+          ? { ...m, description: "TF Sloc Out", group: "Keluar" }
+          : { ...m, description: "TF Sloc In", group: "Masuk" };
       });
     }
 
-    // Kelompokkan hasil akhir ke per tanggal untuk grafik Trend
     const map = new Map<string, { date: string; masuk: number; keluar: number }>();
-
-    for (const m of allRawMovements) {
+    for (const m of filtered) {
       const date = m.dateStr;
       if (!date) continue;
       const e = map.get(date) || { date, masuk: 0, keluar: 0 };
-
-      if (m.group === 'Masuk') {
-        e.masuk += m.quantity;
-      } else if (m.group === 'Keluar') {
-        e.keluar += Math.abs(m.quantity);
-      }
+      if (m.group === "Masuk") e.masuk += m.quantity;
+      else if (m.group === "Keluar") e.keluar += Math.abs(m.quantity);
       map.set(date, e);
     }
 
-    const result = Array.from(map.values())
-      .sort((a, b) => a.date.localeCompare(b.date));
-
-    // Simpan hasil untuk 60 detik ke depan (cache per user+gudang+rentang).
+    const result = Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
     trendCache.set(cacheKey, { data: result, expiresAt: Date.now() + TREND_CACHE_TTL_MS });
 
     return NextResponse.json(result);

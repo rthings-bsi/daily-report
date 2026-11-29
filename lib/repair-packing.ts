@@ -24,6 +24,7 @@ export interface RepairPackingItem {
   group: 'Masuk' | 'Keluar' | 'Transfer';
   color: string;
   userName: string;
+  count?: number;
 }
 
 export interface RepairPackingMetrics {
@@ -103,6 +104,7 @@ export function parseRawMovementToRepairPackingItem(
 
   const rawQty = typeof raw.quantity === 'number' ? raw.quantity : (typeof raw.quantity === 'string' ? parseFloat(raw.quantity) || 0 : 0);
   const rawUnitQty = typeof raw.unitQuantity === 'number' ? raw.unitQuantity : (typeof raw.unitQuantity === 'string' ? parseFloat(raw.unitQuantity) || 0 : 0);
+  const rawCount = typeof raw.count === 'number' ? raw.count : (typeof raw.totalCount === 'number' ? raw.totalCount : 1);
 
   return {
     id: typeof raw.movementId === 'string' ? raw.movementId : `${sessionId}-${idx}`,
@@ -125,6 +127,7 @@ export function parseRawMovementToRepairPackingItem(
     group: ((typeof raw.group === 'string' ? raw.group : info.group) || 'Transfer') as 'Masuk' | 'Keluar' | 'Transfer',
     color: typeof raw.color === 'string' ? raw.color : info.color,
     userName: typeof raw.userName === 'string' ? raw.userName : '',
+    count: rawCount,
   };
 }
 
@@ -163,6 +166,7 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
     const isMasuk = item.group === 'Masuk' || item.moveType === '101' || item.moveType === '262';
     const absPcs = Math.abs(item.unitQuantity);
     const absKg = Math.abs(item.quantity);
+    const itemCount = item.count ?? 1;
 
     if (isMasuk) {
       totalPcsIn += absPcs;
@@ -184,7 +188,7 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
       });
     }
     const wcEntry = wcMap.get(item.workCenter)!;
-    wcEntry.records += 1;
+    wcEntry.records += itemCount;
     if (isMasuk) {
       wcEntry.pcsIn += absPcs;
       wcEntry.kgIn += absKg;
@@ -206,7 +210,7 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
       });
     }
     const mvtEntry = mvtMap.get(mvtKey)!;
-    mvtEntry.records += 1;
+    mvtEntry.records += itemCount;
     mvtEntry.pcs += absPcs;
     mvtEntry.kg += absKg;
 
@@ -219,6 +223,8 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
     if (isMasuk) dEntry.masuk += absKg;
     else dEntry.keluar += absKg;
   }
+
+  const totalRecords = items.reduce((s, item) => s + (item.count ?? 1), 0);
 
   const totalTonIn = totalKgIn / 1000;
   const totalTonOut = totalKgOut / 1000;
@@ -265,7 +271,7 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
 
   return {
     metrics: {
-      totalRecords: items.length,
+      totalRecords,
       totalPcsIn,
       totalKgIn,
       totalTonIn,

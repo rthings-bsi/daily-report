@@ -43,7 +43,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data, 
       }
       const entry = map.get(key)!;
       entry.value += Math.abs(item.quantity) / 1000;
-      entry.count += 1;
+      entry.count += item.totalCount ?? 1;
     });
 
     const sorted = Array.from(map.values())

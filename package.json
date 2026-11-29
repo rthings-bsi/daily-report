@@ -7,7 +7,11 @@
     "build": "prisma db push && next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:push": "prisma db push",
+    "db:use:sqlite": "node scripts/switch-db.mjs sqlite",
+    "db:use:postgres": "node scripts/switch-db.mjs postgres",
+    "db:seed": "node scripts/seed-local.mjs"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.10",

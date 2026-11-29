@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireUserContext, respondError } from "@/lib/api-helpers";
-import { aggregateSessionData, deduplicateMovements, toDbMovementSummary } from "@/lib/aggregation";
-import { parseSapBuffer, ProcessedMovement, ProcessedStock, StockCardItem } from "@/lib/excel-parser";
+import {
+  preparePreSummarizedUpload,
+  filterPreSummarizedByGudang,
+  PreSummarizedUploadPayload,
+  serializeCompactMovements,
+  serializeCompactStockCards,
+  toDbMovementSummary,
+} from "@/lib/aggregation";
+import { parseSapBuffer, ProcessedMovement } from "@/lib/excel-parser";
+import { invalidateTrendCache } from "@/app/api/reports/trend/route";
+import { invalidateAggregateCache } from "@/app/api/reports/aggregate/route";
+import { invalidateRepairPackingCache } from "@/app/api/reports/repair-packing/route";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -121,26 +131,48 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // ── Aggregate & Save ──
+    // ── Auto-sum & Save (no bloated rawMovements/rawStocks/stockCards) ──
+    const isMerger = ctx.roleScope === 'merger' && !!ctx.mergerGudangIds && ctx.mergerGudangIds.length > 0;
+    let pre: Omit<PreSummarizedUploadPayload, "preSummarized"> = preparePreSummarizedUpload({ movements, stocks, stockCards });
+    if (!ctx.isAdmin && ctx.roleScope !== 'global') {
+      if (isMerger) {
+        pre = filterPreSummarizedByGudang(pre, ctx.mergerGudangIds!);
+      } else if (ctx.gudangId) {
+        pre = filterPreSummarizedByGudang(pre, [ctx.gudangId]);
+      }
+    }
+
     const {
       movementSummaries,
       stockSummaries,
-      rawMovements,
-      rawStocks,
+      detailMovements,
+      pipaNcCards,
+      customerStockSummaries,
       stats,
-      stockCardsJson,
-    } = aggregateSessionData({ movements, stocks, stockCards });
+    } = pre;
+
+    invalidateTrendCache();
+    invalidateAggregateCache();
+    invalidateRepairPackingCache();
+
+    const gudangId = isMerger
+      ? (ctx.gudangId ?? ctx.mergerGudangIds![0] ?? null)
+      : ctx.gudangId;
+    const gudangIds = isMerger
+      ? JSON.stringify(ctx.mergerGudangIds)
+      : (ctx.gudangId ? JSON.stringify([ctx.gudangId]) : "[]");
 
     const reportSession = await prisma.reportSession.create({
       data: {
         label,
         dateStr,
         fileName: fileName ?? null,
-        gudangId: ctx.gudangId,
-        stockCards: stockCardsJson,
+        gudangId,
+        gudangIds,
+        stockCards: serializeCompactStockCards(pipaNcCards, customerStockSummaries),
         stats: JSON.stringify(stats),
-        rawMovements: JSON.stringify(rawMovements),
-        rawStocks: JSON.stringify(rawStocks),
+        rawMovements: serializeCompactMovements(detailMovements),
+        rawStocks: null,
         movementSummaries: { create: movementSummaries.map(toDbMovementSummary) },
         stockSummaries: { create: stockSummaries },
       },

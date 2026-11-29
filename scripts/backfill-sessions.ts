@@ -1,70 +1,67 @@
 /**
- * Backfill script for legacy sessions.
+ * Backfill / compact script for legacy & pre-v2 sessions.
  *
- * Finds every ReportSession that predates the optimization refactor
- * (no `stats` / `rawMovements` JSON columns) and migrates it to the
- * new aggregate path:
- *   Movement[] rows      → MovementSummary[] + rawMovements JSON
- *   Stock[] rows         → StockSummary[]   + rawStocks JSON
- *   computed             → stats JSON
- *
- * Same `aggregateSessionData()` helper the 4 save routes use, so a
- * backfilled session is byte-identical to a fresh upload.
- *
- * Run:
- *   npx tsx scripts/backfill-sessions.ts --dry-run          # inspect counts only
- *   npx tsx scripts/backfill-sessions.ts                    # migrate (legacy rows kept)
- *   npx tsx scripts/backfill-sessions.ts --purge-legacy     # ALSO delete Movement[]/Stock[]
- *
- * Prereqs:
- *   - npm i -D tsx
- *   - Rename migration (prisma/migrations/20260604000001_rename_ids/migration.sql)
- *     must already be applied to the target DB.
- *   - New schema (StockSummary model + indexes) must be pushed.
+ * Modes:
+ *   npx tsx scripts/backfill-sessions.ts --dry-run            # inspect counts only
+ *   npx tsx scripts/backfill-sessions.ts                      # migrate legacy Movement/Stock sessions -> v2 autosum
+ *   npx tsx scripts/backfill-sessions.ts --compact            # ALSO compact existing v1 sessions (rich JSON -> v2 summaries)
+ *   npx tsx scripts/backfill-sessions.ts --purge-legacy       # ALSO delete Movement[]/Stock[] rows
  */
 import { PrismaClient } from '@prisma/client';
-import { aggregateSessionData, toDbMovementSummary } from '../lib/aggregation';
+import {
+  preparePreSummarizedUpload,
+  serializeCompactMovements,
+  serializeCompactStockCards,
+  toDbMovementSummary,
+  unpackCompactMovements,
+  unpackStockCardsPayload,
+  isV2Stats,
+} from '../lib/aggregation';
 import type { ProcessedMovement, ProcessedStock } from '../lib/excel-parser';
+import { classifyBatch } from '../lib/gudang';
 
 const prisma = new PrismaClient();
 
 const DRY_RUN = process.argv.includes('--dry-run');
+const COMPACT = process.argv.includes('--compact');
 const PURGE_LEGACY = process.argv.includes('--purge-legacy');
 const BATCH = 50;
 
 async function main() {
-  const sessions = await prisma.reportSession.findMany({
-    where: { OR: [{ stats: null }, { rawMovements: null }] },
+  const allSessions = await prisma.reportSession.findMany({
     orderBy: { createdAt: 'asc' },
-    select: { reportSessionId: true, label: true, createdAt: true },
+    select: {
+      reportSessionId: true,
+      label: true,
+      stats: true,
+      rawMovements: true,
+      rawStocks: true,
+      stockCards: true,
+    },
   });
 
-  const mode = `${DRY_RUN ? 'DRY RUN' : 'WRITE'}${PURGE_LEGACY ? ' + PURGE LEGACY' : ''}`;
-  console.log(`[backfill] Found ${sessions.length} session(s) needing migration (${mode})`);
+  const targetSessions = allSessions.filter((s) => {
+    if (!s.stats || !s.rawMovements) return true;
+    if (COMPACT && (!isV2Stats(s.stats) || s.rawStocks !== null)) return true;
+    return false;
+  });
 
-  if (sessions.length === 0) {
+  const mode = `${DRY_RUN ? 'DRY RUN' : 'WRITE'}${COMPACT ? ' + COMPACT' : ''}${PURGE_LEGACY ? ' + PURGE LEGACY' : ''}`;
+  console.log(`[backfill] Found ${targetSessions.length} session(s) needing update (${mode})`);
+
+  if (targetSessions.length === 0) {
     console.log('[backfill] Nothing to do.');
     return;
   }
 
-  if (PURGE_LEGACY && !DRY_RUN) {
-    console.log('');
-    console.log('  ╭──────────────────────────────────────────────────────────╮');
-    console.log('  │  WARNING: --purge-legacy will DELETE the original       │');
-    console.log('  │  Movement[] and Stock[] rows for every migrated session. │');
-    console.log('  │  This is irreversible without a database backup.         │');
-    console.log('  ╰──────────────────────────────────────────────────────────╯');
-    console.log('');
-  }
-
   let ok = 0;
   let fail = 0;
-  for (let i = 0; i < sessions.length; i += BATCH) {
-    const slice = sessions.slice(i, i + BATCH);
+  for (let i = 0; i < targetSessions.length; i += BATCH) {
+    const slice = targetSessions.slice(i, i + BATCH);
     await Promise.all(
       slice.map(async (s) => {
         try {
-          await migrateOne(s.reportSessionId, s.label);
+          await migrateOne(s);
           ok += 1;
         } catch (e) {
           fail += 1;
@@ -72,92 +69,123 @@ async function main() {
         }
       }),
     );
-    const done = Math.min(i + BATCH, sessions.length);
-    console.log(`[backfill] progress: ${done}/${sessions.length} ok=${ok} fail=${fail}`);
+    const done = Math.min(i + BATCH, targetSessions.length);
+    console.log(`[backfill] progress: ${done}/${targetSessions.length} ok=${ok} fail=${fail}`);
   }
 
   console.log(`[backfill] DONE ok=${ok} fail=${fail}${DRY_RUN ? ' (no writes performed)' : ''}`);
 }
 
-/**
- * Migrate a single session. Wrapped in a transaction so partial writes
- * never leave the session in a half-migrated state.
- */
-async function migrateOne(reportSessionId: string, label: string): Promise<void> {
-  // 1) Read legacy rows
-  const [movementRows, stockRows] = await Promise.all([
-    prisma.movement.findMany({ where: { reportSessionId } }),
-    prisma.stock.findMany({ where: { reportSessionId } }),
-  ]);
+async function migrateOne(session: {
+  reportSessionId: string;
+  label: string;
+  stats: string | null;
+  rawMovements: string | null;
+  rawStocks: string | null;
+  stockCards: string | null;
+}): Promise<void> {
+  const { reportSessionId, label } = session;
 
-  // 2) Project legacy Movement rows → ProcessedMovement shape
-  //    (matches what the new-session GET branch synthesizes for rawMovements)
-  const movements: ProcessedMovement[] = movementRows.map((m) => ({
-    movementId: m.movementId,
-    postingDate: m.postingDate,
-    dateStr: m.dateStr,
-    moveType: m.moveType,
-    description: m.description,
-    group: m.group as ProcessedMovement['group'],
-    workCenter: m.workCenter ?? '',
-    batch: m.batch ?? '',
-    quantity: m.quantity,
-    unitQuantity: m.unitQuantity,
-    userName: m.userName ?? '',
-    storageLocation: m.storageLocation ?? '',
-    color: m.color,
-    movementStatus: 'Unknown',
-    material: undefined,
-  }));
+  let movements: ProcessedMovement[] = [];
+  let stocks: ProcessedStock[] = [];
+  const { stockCards } = unpackStockCardsPayload(session.stockCards);
 
-  // 3) Project legacy Stock rows → ProcessedStock shape
-  //    (must match the legacy GET branch in [reportSessionId]/route.ts:67-72)
-  const stocks: ProcessedStock[] = stockRows.map((s) => ({
-    status: s.material,
-    sloc: s.sloc ?? '',
-    quantity: s.unitQty,
-    tonnage: s.weight,
-  }));
+  if (session.rawMovements) {
+    const rawList = unpackCompactMovements(session.rawMovements);
+    movements = rawList.map((m, idx) => ({
+      movementId: `bf-${idx}`,
+      postingDate: m.dateStr as unknown as Date,
+      dateStr: m.dateStr,
+      moveType: m.moveType,
+      description: m.description,
+      group: m.group as ProcessedMovement['group'],
+      workCenter: m.workCenter ?? '',
+      batch: m.batch ?? '',
+      quantity: m.quantity,
+      unitQuantity: m.unitQuantity || 0,
+      userName: m.userName ?? '',
+      storageLocation: m.storageLocation ?? '',
+      color: m.color,
+      movementStatus: classifyBatch(m.batch ?? ''),
+      material: m.material ?? undefined,
+      entryTime: m.entryTime ?? undefined,
+      entryDate: m.entryDate ?? undefined,
+      shift: (m.shift as 1 | 2 | 3) || undefined,
+      customer: m.customer,
+      totalCount: m.count ?? 1,
+    }));
+  } else {
+    const movementRows = await prisma.movement.findMany({ where: { reportSessionId } });
+    movements = movementRows.map((m) => ({
+      movementId: m.movementId,
+      postingDate: m.postingDate,
+      dateStr: m.dateStr,
+      moveType: m.moveType,
+      description: m.description,
+      group: m.group as ProcessedMovement['group'],
+      workCenter: m.workCenter ?? '',
+      batch: m.batch ?? '',
+      quantity: m.quantity,
+      unitQuantity: m.unitQuantity,
+      userName: m.userName ?? '',
+      storageLocation: m.storageLocation ?? '',
+      color: m.color,
+      movementStatus: classifyBatch(m.batch ?? ''),
+      material: undefined,
+    }));
+  }
 
-  // 4) Run the SAME helper the 4 save routes use
-  const { movementSummaries, stockSummaries, rawMovements, rawStocks, stats, stockCardsJson } =
-    aggregateSessionData({ movements, stocks, stockCards: [] });
+  if (session.rawStocks) {
+    try {
+      stocks = JSON.parse(session.rawStocks);
+    } catch {
+      stocks = [];
+    }
+  } else {
+    const stockRows = await prisma.stock.findMany({ where: { reportSessionId } });
+    stocks = stockRows.map((s) => ({
+      status: s.material,
+      sloc: s.sloc ?? '',
+      quantity: s.unitQty,
+      tonnage: s.weight,
+    }));
+  }
+
+  const pre = preparePreSummarizedUpload({ movements, stocks, stockCards });
 
   if (DRY_RUN) {
+    const oldBytes = (session.rawMovements?.length || 0) + (session.rawStocks?.length || 0) + (session.stockCards?.length || 0);
+    const newRM = serializeCompactMovements(pre.detailMovements);
+    const newSC = serializeCompactStockCards(pre.pipaNcCards, pre.customerStockSummaries);
+    const newBytes = (newRM?.length || 0) + (newSC?.length || 0);
     console.log(
-      `[dry-run] ${reportSessionId} "${label}" ` +
-        `→ MS=${movementSummaries.length} SS=${stockSummaries.length} ` +
-        `rawMoves=${rawMovements.length} rawStocks=${rawStocks.length}`,
+      `[dry-run] ${reportSessionId} "${label}" rawMoves=${movements.length} -> MS=${pre.movementSummaries.length} SS=${pre.stockSummaries.length} detail=${pre.detailMovements.length} (${Math.round(oldBytes / 1024)}KB -> ${Math.round(newBytes / 1024)}KB)`,
     );
     return;
   }
 
-  // 5) Atomic write — defensive delete + createMany + update + optional purge
   await prisma.$transaction(async (tx) => {
-    // Defensive: a previous crashed run may have left partial rows
     await tx.movementSummary.deleteMany({ where: { reportSessionId } });
-    await tx.stockSummary.deleteMany({ where: { reportSessionId } });
-
-    // createMany needs the FK on each row (the helper keeps it session-agnostic
-    // so it can be shared with the nested-create route path).
-    if (movementSummaries.length > 0) {
-      await tx.movementSummary.createMany({
-        data: movementSummaries.map((row) => ({ ...toDbMovementSummary(row), reportSessionId })),
+    if (stocks.length > 0) {
+      await tx.stockSummary.deleteMany({ where: { reportSessionId } });
+      await tx.stockSummary.createMany({
+        data: pre.stockSummaries.map((row) => ({ ...row, reportSessionId })),
       });
     }
-    if (stockSummaries.length > 0) {
-      await tx.stockSummary.createMany({
-        data: stockSummaries.map((row) => ({ ...row, reportSessionId })),
+
+    if (pre.movementSummaries.length > 0) {
+      await tx.movementSummary.createMany({
+        data: pre.movementSummaries.map((row) => ({ ...toDbMovementSummary(row), reportSessionId })),
       });
     }
 
     await tx.reportSession.update({
       where: { reportSessionId },
       data: {
-        stats: JSON.stringify(stats),
-        rawMovements: JSON.stringify(rawMovements),
-        rawStocks: JSON.stringify(rawStocks),
-        stockCards: stockCardsJson,
+        stats: JSON.stringify(pre.stats),
+        rawMovements: serializeCompactMovements(pre.detailMovements),
+        rawStocks: null,
+        stockCards: serializeCompactStockCards(pre.pipaNcCards, pre.customerStockSummaries),
       },
     });
 

@@ -215,9 +215,9 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
     const kgAudit = colMap['kgAudit'] !== undefined ? parseSapNumber(row[colMap['kgAudit']]) : 0;
 
     // Use reported diff if present, else compute difference
-    let diffKgAudit =
+    const diffKgAudit =
       colMap['diffKgAudit'] !== undefined ? parseSapNumber(row[colMap['diffKgAudit']]) : eomKg - kgAudit;
-    let diffQty =
+    const diffQty =
       colMap['diffQty'] !== undefined ? parseSapNumber(row[colMap['diffQty']]) : sapQty - qtyAudit;
 
     const sapRef = colMap['sapRef'] !== undefined ? parseSapNumber(row[colMap['sapRef']]) : undefined;
@@ -252,6 +252,33 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
     });
   }
 
+  // Auto-sum repeated lines that share the exact same (plant, sloc, material, batch) before DB insert
+  const mergedMap = new Map<string, AuditSlocParsedRow>();
+  for (const row of rows) {
+    const key = `${row.plant}|${row.sloc}|${row.material}|${row.batch}`;
+    const existing = mergedMap.get(key);
+    if (!existing) {
+      mergedMap.set(key, { ...row });
+      continue;
+    }
+    existing.sapQty += row.sapQty;
+    existing.eomKg += row.eomKg;
+    existing.qtyAudit += row.qtyAudit;
+    existing.kgAudit += row.kgAudit;
+    existing.diffKgAudit += row.diffKgAudit;
+    existing.diffQty += row.diffQty;
+    if (row.sapRef !== undefined) existing.sapRef = (existing.sapRef ?? 0) + row.sapRef;
+    if (row.actual !== undefined) existing.actual = (existing.actual ?? 0) + row.actual;
+    if (row.diffAudit !== undefined) existing.diffAudit = (existing.diffAudit ?? 0) + row.diffAudit;
+
+    if (Math.abs(existing.diffQty) > 0.001 || Math.abs(existing.diffKgAudit) > 0.001) {
+      existing.status = existing.diffQty < -0.001 || existing.diffKgAudit < -0.001 ? 'DEFICIT' : 'SURPLUS';
+    } else {
+      existing.status = 'MATCH';
+    }
+  }
+  const mergedRows = Array.from(mergedMap.values());
+
   let totalQtySap = 0;
   let totalKgSap = 0;
   let totalQtyAudit = 0;
@@ -264,7 +291,7 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
   const slocSet = new Set<string>();
   const plantSet = new Set<string>();
 
-  for (const row of rows) {
+  for (const row of mergedRows) {
     totalQtySap += row.sapQty;
     totalKgSap += row.eomKg;
     totalQtyAudit += row.qtyAudit;
@@ -283,8 +310,8 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
   }
 
   return {
-    rows,
-    totalItems: rows.length,
+    rows: mergedRows,
+    totalItems: mergedRows.length,
     totalQtySap,
     totalKgSap,
     totalQtyAudit,

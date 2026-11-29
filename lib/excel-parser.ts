@@ -23,14 +23,17 @@ export const calculateStats = (movements: ProcessedMovement[]): MovementStats =>
   let totalOutgoing = 0;
   let incomingCount = 0;
   let outgoingCount = 0;
+  let totalCount = 0;
 
   movements.forEach(m => {
+    const cnt = m.totalCount ?? 1;
+    totalCount += cnt;
     if (m.group === 'Masuk') {
       totalIncoming += m.quantity;
-      incomingCount++;
+      incomingCount += cnt;
     } else if (m.group === 'Keluar') {
       totalOutgoing += Math.abs(m.quantity); // Keep totalOutgoing absolute for StatsCard
-      outgoingCount++;
+      outgoingCount += cnt;
     }
   });
 
@@ -40,7 +43,7 @@ export const calculateStats = (movements: ProcessedMovement[]): MovementStats =>
     netMovement: totalIncoming - totalOutgoing,
     incomingCount,
     outgoingCount,
-    totalCount: movements.length,
+    totalCount,
   };
 };
 
@@ -290,6 +293,8 @@ export interface ProcessedMovement {
   fastWeight?: number;
   slowWeight?: number;
   totalCount?: number;
+  userGudang?: number | null;
+  customer?: string;
 }
 
 export interface ProcessedStock {
