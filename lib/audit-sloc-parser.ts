@@ -214,20 +214,45 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
     const qtyAudit = colMap['qtyAudit'] !== undefined ? parseSapNumber(row[colMap['qtyAudit']]) : 0;
     const kgAudit = colMap['kgAudit'] !== undefined ? parseSapNumber(row[colMap['kgAudit']]) : 0;
 
-    // Use reported diff if present, else compute difference
-    const diffKgAudit =
-      colMap['diffKgAudit'] !== undefined ? parseSapNumber(row[colMap['diffKgAudit']]) : eomKg - kgAudit;
+    // Calculate variance as (Audit - SAP): positive = surplus (+), negative = deficit (-).
+    // Note: SAP ALV exports write `Diff = SAP - Audit`, so invert SAP-reported diffs to match physical audit.
+    const rawDiffQty =
+      colMap['diffQty'] !== undefined ? parseSapNumber(row[colMap['diffQty']]) : undefined;
+    const computedDiffQty = qtyAudit - sapQty;
     const diffQty =
-      colMap['diffQty'] !== undefined ? parseSapNumber(row[colMap['diffQty']]) : sapQty - qtyAudit;
+      Math.abs(computedDiffQty) > 0.001
+        ? computedDiffQty
+        : rawDiffQty !== undefined && Math.abs(rawDiffQty) > 0.001
+          ? -rawDiffQty
+          : 0;
+
+    let diffKgAudit = kgAudit - eomKg;
+    if (colMap['diffKgAudit'] !== undefined) {
+      const rawDiffKg = parseSapNumber(row[colMap['diffKgAudit']]);
+      if (Math.abs(rawDiffKg) <= 0.001) {
+        diffKgAudit = 0;
+      } else if (Math.abs(diffQty) > 0.001) {
+        diffKgAudit = Math.sign(diffQty) * Math.abs(rawDiffKg);
+      } else {
+        diffKgAudit = -rawDiffKg;
+      }
+    }
 
     const sapRef = colMap['sapRef'] !== undefined ? parseSapNumber(row[colMap['sapRef']]) : undefined;
     const actual = colMap['actual'] !== undefined ? parseSapNumber(row[colMap['actual']]) : undefined;
-    const diffAudit = colMap['diffAudit'] !== undefined ? parseSapNumber(row[colMap['diffAudit']]) : undefined;
+    const rawDiffAudit =
+      colMap['diffAudit'] !== undefined ? parseSapNumber(row[colMap['diffAudit']]) : undefined;
+    const diffAudit =
+      sapRef !== undefined && actual !== undefined
+        ? actual - sapRef
+        : rawDiffAudit !== undefined && Math.abs(rawDiffAudit) > 0.001
+          ? -rawDiffAudit
+          : rawDiffAudit;
 
-    // Determine status
+    // Determine status from Audit - SAP variance
     let status: 'MATCH' | 'DEFICIT' | 'SURPLUS' = 'MATCH';
     if (Math.abs(diffQty) > 0.001 || Math.abs(diffKgAudit) > 0.001) {
-      if (diffQty < -0.001 || diffKgAudit < -0.001) {
+      if (diffQty < -0.001 || (Math.abs(diffQty) <= 0.001 && diffKgAudit < -0.001)) {
         status = 'DEFICIT';
       } else {
         status = 'SURPLUS';
@@ -272,7 +297,11 @@ export function parseAuditSlocMatrix(matrix: unknown[][]): AuditSlocParseResult 
     if (row.diffAudit !== undefined) existing.diffAudit = (existing.diffAudit ?? 0) + row.diffAudit;
 
     if (Math.abs(existing.diffQty) > 0.001 || Math.abs(existing.diffKgAudit) > 0.001) {
-      existing.status = existing.diffQty < -0.001 || existing.diffKgAudit < -0.001 ? 'DEFICIT' : 'SURPLUS';
+      existing.status =
+        existing.diffQty < -0.001 ||
+        (Math.abs(existing.diffQty) <= 0.001 && existing.diffKgAudit < -0.001)
+          ? 'DEFICIT'
+          : 'SURPLUS';
     } else {
       existing.status = 'MATCH';
     }

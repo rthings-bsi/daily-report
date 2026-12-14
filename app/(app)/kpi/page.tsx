@@ -1,0 +1,1706 @@
+'use client';
+
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Award,
+  CheckCircle2,
+  ChevronDown,
+  ClipboardCheck,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  History,
+  LayoutGrid,
+  Loader2,
+  Package,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Timer,
+  TrendingDown,
+  TrendingUp,
+  Trophy,
+  Upload,
+} from 'lucide-react';
+import { PageHeader } from '@/components/PageHeader';
+import { computeAssessmentSummary } from '@/lib/kpi';
+import { createKpiSpindoPdfPreview, printKpiSpindoPdf } from '@/lib/kpi-pdf';
+import { cn } from '@/lib/utils';
+import { KpiCharts } from '@/components/kpi/KpiCharts';
+import { KpiChangeBatchPanel } from '@/components/kpi/KpiChangeBatchPanel';
+import { KpiCreateScorecardModal } from '@/components/kpi/KpiCreateScorecardModal';
+import { KpiDowntimeSupplyPanel } from '@/components/kpi/KpiDowntimeSupplyPanel';
+import { KpiImportModal } from '@/components/kpi/KpiImportModal';
+import { KpiMaterialQualityPanel } from '@/components/kpi/KpiMaterialQualityPanel';
+import { KpiMatrixTable } from '@/components/kpi/KpiMatrixTable';
+import { KpiPdfPreviewModal } from '@/components/kpi/KpiPdfPreviewModal';
+import { KpiPickStagePanel } from '@/components/kpi/KpiPickStagePanel';
+import { KpiSetlPanel } from '@/components/kpi/KpiSetlPanel';
+import { KpiSlowMovingPanel } from '@/components/kpi/KpiSlowMovingPanel';
+import { KpiTemplateManager } from '@/components/kpi/KpiTemplateManager';
+import {
+  fmtPctId,
+  fmtPtsId,
+  gradeBadgeClass,
+  KPI_OWNER_ALL,
+  type KpiAssessmentDTO,
+  type KpiTemplateDTO,
+  type KpiUploadLogDTO,
+} from '@/components/kpi/kpi-ui-helpers';
+
+export const dynamic = 'force-dynamic';
+
+type KpiTab =
+  | 'scorecard'
+  | 'change_batch'
+  | 'slow_moving'
+  | 'setl'
+  | 'downtime_supply'
+  | 'pick_stage'
+  | 'material_quality'
+  | 'ranking'
+  | 'templates'
+  | 'logs';
+
+function KpiPageContent() {
+  const { data: session, status } = useSession();
+  const router = useRouter();
+
+  const isAdmin = session?.user?.role === 'admin';
+  const userPerms = session?.user?.permissions ?? [];
+  const hasAccess = isAdmin || userPerms.includes('kpi');
+
+  const [assessments, setAssessments] = useState<KpiAssessmentDTO[]>([]);
+  const [templates, setTemplates] = useState<KpiTemplateDTO[]>([]);
+  const [uploadLogs, setUploadLogs] = useState<KpiUploadLogDTO[]>([]);
+  const [moduleAvailability, setModuleAvailability] = useState<{
+    slowMoving: Record<number, { monthsCount: number; totalRows: number }>;
+    setl: Record<number, { monthsCount: number; totalRows: number; validRows: number }>;
+    downtimeSupply: Record<
+      number,
+      { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
+    >;
+    changeBatch: Record<
+      number,
+      { monthsCount: number; totalRows: number; changeBatchRows: number; changeGradeRows: number }
+    >;
+    pickStage: Record<
+      number,
+      { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
+    >;
+    materialQuality: Record<
+      number,
+      { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
+    >;
+  }>({
+    slowMoving: {},
+    setl: {},
+    downtimeSupply: {},
+    changeBatch: {},
+    pickStage: {},
+    materialQuality: {},
+  });
+  const [canManage, setCanManage] = useState(false);
+  const [canManageTemplates, setCanManageTemplates] = useState(false);
+  const [allowedGudangs, setAllowedGudangs] = useState<number[] | null>(null);
+  const [isGlobalScope, setIsGlobalScope] = useState(false);
+  const [currentUsername, setCurrentUsername] = useState('');
+  const [availableOwners, setAvailableOwners] = useState<string[]>([]);
+  const [selectedOwner, setSelectedOwner] = useState<string>('');
+  const selectedOwnerRef = useRef<string>('');
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<KpiTab>('scorecard');
+  const [selectedPeriode, setSelectedPeriode] = useState<number | 'all'>('all');
+  const [selectedGudang, setSelectedGudang] = useState<'all' | number>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string>('');
+
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [showTemplatesInMenu, setShowTemplatesInMenu] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [dataMenuOpen, setDataMenuOpen] = useState(false);
+  const [employeeMenuOpen, setEmployeeMenuOpen] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
+  const [pullingModules, setPullingModules] = useState(false);
+  const [pullToast, setPullToast] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    url: string;
+    fileName: string;
+    assessment: KpiAssessmentDTO;
+  } | null>(null);
+
+  useEffect(() => {
+    const currentUrl = pdfPreview?.url;
+    return () => {
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [pdfPreview?.url]);
+
+  const handleOpenPdfPreview = async (assessment: KpiAssessmentDTO) => {
+    try {
+      setExportingPdf(true);
+      const preview = await createKpiSpindoPdfPreview(assessment);
+      setPdfPreview({ url: preview.blobUrl, fileName: preview.fileName, assessment });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat preview PDF KPI');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const closePdfPreview = useCallback(() => {
+    setPdfPreview(null);
+  }, []);
+
+  const handlePrintPdf = async (assessment: KpiAssessmentDTO) => {
+    try {
+      setExportingPdf(true);
+      await printKpiSpindoPdf(assessment);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mencetak PDF KPI');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  useEffect(() => {
+    if (status === 'unauthenticated') {
+      router.push('/login');
+    } else if (status === 'authenticated' && !hasAccess) {
+      router.push('/');
+    }
+  }, [status, hasAccess, router]);
+
+  const loadKpiData = useCallback(async (preferId?: string, ownerOverride?: string) => {
+    try {
+      setLoading(true);
+      setErrorMsg(null);
+      const ownerToQuery = ownerOverride !== undefined ? ownerOverride : selectedOwnerRef.current;
+      const qs = ownerToQuery ? `?owner=${encodeURIComponent(ownerToQuery)}` : '';
+      const res = await fetch(`/api/kpi${qs}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memuat data KPI');
+      }
+      const list = (data.assessments ?? []) as KpiAssessmentDTO[];
+      setAssessments(list);
+      setTemplates((data.templates ?? []) as KpiTemplateDTO[]);
+      setUploadLogs((data.uploadLogs ?? []) as KpiUploadLogDTO[]);
+      if (data.moduleAvailability) {
+        setModuleAvailability(data.moduleAvailability);
+      }
+      setCanManage(Boolean(data.canManage));
+      setCanManageTemplates(Boolean(data.canManageTemplates));
+      setAllowedGudangs(Array.isArray(data.allowedGudangs) ? (data.allowedGudangs as number[]) : null);
+
+      const nextIsGlobal = Boolean(data.isGlobalScope);
+      const nextCurrentUser =
+        typeof data.currentUsername === 'string' ? data.currentUsername : '';
+      const nextEffectiveOwner =
+        typeof data.effectiveOwner === 'string' ? data.effectiveOwner : nextCurrentUser;
+      const nextOwners = Array.isArray(data.availableOwners)
+        ? (data.availableOwners as string[])
+        : [];
+      setIsGlobalScope(nextIsGlobal);
+      setCurrentUsername(nextCurrentUser);
+      setAvailableOwners(nextOwners);
+      const resolvedSelected =
+        ownerOverride !== undefined
+          ? ownerOverride || nextEffectiveOwner
+          : selectedOwnerRef.current || nextEffectiveOwner;
+      const normalizedSelected =
+        !nextIsGlobal && resolvedSelected === KPI_OWNER_ALL
+          ? nextCurrentUser
+          : resolvedSelected;
+      selectedOwnerRef.current = normalizedSelected;
+      setSelectedOwner(normalizedSelected);
+
+      if (preferId && list.some((a) => a.id === preferId)) {
+        setSelectedId(preferId);
+      } else {
+        setSelectedId((prev) => (prev && list.some((a) => a.id === prev) ? prev : list[0]?.id ?? ''));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat data KPI');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status === 'authenticated' && hasAccess) {
+      void loadKpiData();
+    }
+  }, [status, hasAccess, loadKpiData]);
+
+  const handleSelectOwner = useCallback(
+    (nextOwner: string) => {
+      selectedOwnerRef.current = nextOwner;
+      setSelectedOwner(nextOwner);
+      setEmployeeMenuOpen(false);
+      void loadKpiData(undefined, nextOwner);
+    },
+    [loadKpiData]
+  );
+
+  const handleResetOwnerToSelf = useCallback(() => {
+    const selfOwner = currentUsername || selectedOwnerRef.current;
+    if (!selfOwner || selfOwner === KPI_OWNER_ALL) {
+      void loadKpiData();
+      return;
+    }
+    selectedOwnerRef.current = selfOwner;
+    setSelectedOwner(selfOwner);
+    void loadKpiData(undefined, selfOwner);
+  }, [currentUsername, loadKpiData]);
+
+  const reloadAfterSelfMutation = useCallback(
+    async (preferId?: string) => {
+      if (
+        isGlobalScope &&
+        currentUsername &&
+        selectedOwnerRef.current &&
+        selectedOwnerRef.current !== currentUsername &&
+        selectedOwnerRef.current !== KPI_OWNER_ALL
+      ) {
+        selectedOwnerRef.current = currentUsername;
+        setSelectedOwner(currentUsername);
+        await loadKpiData(preferId, currentUsername);
+        return;
+      }
+      await loadKpiData(preferId);
+    },
+    [isGlobalScope, currentUsername, loadKpiData]
+  );
+
+  const ownerSelectOptions = useMemo(() => {
+    const set = new Set<string>();
+    if (currentUsername) set.add(currentUsername);
+    for (const o of availableOwners) {
+      if (o) set.add(o);
+    }
+    return Array.from(set).sort((a, b) => {
+      if (a === currentUsername) return -1;
+      if (b === currentUsername) return 1;
+      return a.localeCompare(b);
+    });
+  }, [availableOwners, currentUsername]);
+
+  const panelOwner = useMemo(() => {
+    if (!isGlobalScope) return undefined;
+    if (selectedOwner && selectedOwner !== KPI_OWNER_ALL) return selectedOwner;
+    return currentUsername || undefined;
+  }, [isGlobalScope, selectedOwner, currentUsername]);
+
+  const availablePeriods = useMemo(() => {
+    const set = new Set<number>();
+    for (const a of assessments) set.add(a.periode);
+    return Array.from(set).sort((a, b) => b - a);
+  }, [assessments]);
+
+  const availableGudangs = useMemo(() => {
+    const set = new Set<number>();
+    for (const a of assessments) set.add(a.gudangId ?? 0);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [assessments]);
+
+  const filteredAssessments = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return assessments.filter((a) => {
+      if (selectedPeriode !== 'all' && a.periode !== selectedPeriode) return false;
+      if (selectedGudang !== 'all' && (a.gudangId ?? 0) !== selectedGudang) return false;
+      if (!q) return true;
+      return (
+        a.employeeName.toLowerCase().includes(q) ||
+        a.absentNo.toLowerCase().includes(q) ||
+        a.department.toLowerCase().includes(q) ||
+        a.jabatan.toLowerCase().includes(q)
+      );
+    });
+  }, [assessments, selectedPeriode, selectedGudang, searchQuery]);
+
+  const selectedAssessment = useMemo(() => {
+    return (
+      filteredAssessments.find((a) => a.id === selectedId) ??
+      filteredAssessments[0] ??
+      null
+    );
+  }, [filteredAssessments, selectedId]);
+
+  const selectedInsights = useMemo(() => {
+    if (!selectedAssessment) return null;
+    const summary = computeAssessmentSummary(
+      selectedAssessment.indicators,
+      selectedAssessment.entries,
+      selectedAssessment.gradeScale
+    );
+    const activeMonthsList = summary.monthlySummary.filter((m) => m.totalPoints !== null);
+    const latestMonth = activeMonthsList[activeMonthsList.length - 1] ?? null;
+    const prevMonth =
+      activeMonthsList.length >= 2 ? activeMonthsList[activeMonthsList.length - 2] : null;
+    const deltaLatest =
+      latestMonth && prevMonth && latestMonth.totalPoints !== null && prevMonth.totalPoints !== null
+        ? Number((latestMonth.totalPoints - prevMonth.totalPoints).toFixed(1))
+        : null;
+
+    let onTargetCount = 0;
+    let attentionList: { name: string; avgAch: number | null; avgPts: number | null; weight: number }[] = [];
+
+    for (const ind of selectedAssessment.indicators) {
+      const agg = summary.indicatorAggregates[ind.code];
+      const avgPts = agg?.avgPoints ?? 0;
+      if (avgPts >= ind.weight - 0.01) {
+        onTargetCount++;
+      } else {
+        attentionList.push({
+          name: ind.name,
+          avgAch: agg?.avgAchPct ?? null,
+          avgPts: agg?.avgPoints ?? null,
+          weight: ind.weight,
+        });
+      }
+    }
+
+    attentionList = attentionList.sort((a, b) => {
+      const aFilled = a.avgPts !== null ? 0 : 1;
+      const bFilled = b.avgPts !== null ? 0 : 1;
+      if (aFilled !== bFilled) return aFilled - bFilled;
+      return (a.avgPts ?? 0) / Math.max(a.weight, 1) - (b.avgPts ?? 0) / Math.max(b.weight, 1);
+    });
+
+    return {
+      summary,
+      latestMonth,
+      deltaLatest,
+      onTargetCount,
+      totalIndicators: selectedAssessment.indicators.length,
+      weakest: attentionList[0] ?? null,
+      attentionCount: attentionList.length,
+    };
+  }, [selectedAssessment]);
+
+  const handleQuickLoadSample = async () => {
+    setLoadingSample(true);
+    try {
+      const res = await fetch('/api/kpi/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'load_sample', mode: 'replace' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat contoh data');
+      const firstId = data.assessments?.[0]?.id as string | undefined;
+      await reloadAfterSelfMutation(firstId);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Gagal memuat contoh data');
+    } finally {
+      setLoadingSample(false);
+    }
+  };
+
+  const handlePullModules = async (assessmentId: string) => {
+    if (!canManage) return;
+    setPullingModules(true);
+    try {
+      const res = await fetch(`/api/kpi/${assessmentId}/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menarik data dari tab pendukung');
+      if (data.assessment) {
+        setAssessments((prev) =>
+          prev.map((a) => (a.id === data.assessment.id ? data.assessment : a))
+        );
+      }
+      const notesStr = Array.isArray(data.notes) && data.notes.length > 0
+        ? data.notes.join(' · ')
+        : 'Data tab pendukung berhasil ditarik ke scorecard.';
+      setPullToast(notesStr);
+      setTimeout(() => setPullToast(null), 5000);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Gagal menarik data');
+    } finally {
+      setPullingModules(false);
+    }
+  };
+
+  if (status === 'loading' || (status === 'authenticated' && !hasAccess)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <Loader2 className="animate-spin text-[var(--neu-accent)]" size={26} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen pb-14">
+      <PageHeader
+        icon={Award}
+        title="Penilaian KPI Otomatis"
+        subtitle="PT SPINDO Tbk — Form SKF/MR/WHT/X/02"
+        className="print:hidden"
+      >
+        {/* Compact Export & Template Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setExportMenuOpen((v) => {
+                const next = !v;
+                if (!next) setShowTemplatesInMenu(false);
+                return next;
+              });
+              setAddMenuOpen(false);
+              setDataMenuOpen(false);
+            }}
+            className="h-9 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-1.5 cursor-pointer"
+            title={selectedAssessment ? 'Export laporan & download template Excel' : 'Download template Excel KPI'}
+          >
+            {exportingPdf ? (
+              <Loader2 size={14} className="animate-spin text-[var(--neu-accent)]" />
+            ) : (
+              <Download size={14} className="text-[var(--neu-accent)]" />
+            )}
+            <span className="hidden sm:inline">{selectedAssessment ? 'Export' : 'Template'}</span>
+            <ChevronDown
+              size={13}
+              className={cn('transition-transform', exportMenuOpen && 'rotate-180')}
+            />
+          </button>
+
+          {exportMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  setShowTemplatesInMenu(false);
+                }}
+              />
+              <div className="absolute right-0 mt-2 w-64 neu-float p-1.5 z-40 space-y-0.5 max-h-[80vh] overflow-y-auto">
+                {selectedAssessment && (
+                  <>
+                    <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                      Laporan Scorecard
+                    </div>
+                    <a
+                      href={`/api/kpi/template-download?type=export&id=${selectedAssessment.id}`}
+                      download={`KPI_${selectedAssessment.employeeName.replace(/[^a-zA-Z0-9_-]+/g, '_')}_${selectedAssessment.periode}.xlsx`}
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setShowTemplatesInMenu(false);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors"
+                    >
+                      <FileSpreadsheet size={14} className="text-[var(--neu-green)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-extrabold text-[var(--neu-text)]">Export Excel</div>
+                        <div className="text-[10px] text-[var(--neu-text-muted)]">Download workbook KPI (.xlsx)</div>
+                      </div>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setShowTemplatesInMenu(false);
+                        void handleOpenPdfPreview(selectedAssessment);
+                      }}
+                      disabled={exportingPdf}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer disabled:opacity-60"
+                    >
+                      <FileText size={14} className="text-[var(--neu-accent)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-extrabold text-[var(--neu-text)]">Export PDF</div>
+                        <div className="text-[10px] text-[var(--neu-text-muted)]">Preview form SPINDO</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setShowTemplatesInMenu(false);
+                        void handlePrintPdf(selectedAssessment);
+                      }}
+                      disabled={exportingPdf}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer disabled:opacity-60"
+                    >
+                      <Printer size={14} className="text-[var(--neu-text-muted)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-extrabold text-[var(--neu-text)]">Cetak</div>
+                        <div className="text-[10px] text-[var(--neu-text-muted)]">PDF A4 Landscape</div>
+                      </div>
+                    </button>
+                    <div className="border-t border-[var(--neu-border)] my-1" />
+                  </>
+                )}
+
+                {selectedAssessment ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowTemplatesInMenu((v) => !v)}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 text-xs font-bold text-[var(--neu-text)]">
+                      <Download size={13} className="text-[var(--neu-accent)] shrink-0" />
+                      Template Excel (7)
+                    </span>
+                    <ChevronDown
+                      size={13}
+                      className={cn(
+                        'text-[var(--neu-text-muted)] transition-transform',
+                        showTemplatesInMenu && 'rotate-180'
+                      )}
+                    />
+                  </button>
+                ) : (
+                  <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                    Template Excel (8)
+                  </div>
+                )}
+
+                {(!selectedAssessment || showTemplatesInMenu) && (
+                  <div className="space-y-0.5 pt-0.5">
+                    {[
+                      {
+                        href: '/api/kpi/template-download?type=spindo_template',
+                        download: 'Template_KPI_SPINDO_SKF_MR_WHT_X_02.xlsx',
+                        label: 'Form SPINDO',
+                        desc: 'SKF/MR/WHT/X/02 (Ach% Jan–Des)',
+                      },
+                      {
+                        href: '/api/kpi/template-download?type=raw_template',
+                        download: 'Template_Data_Mentah_KPI.xlsx',
+                        label: 'Data Mentah',
+                        desc: 'Pembilang & Penyebut tiap bulan',
+                      },
+                      {
+                        href: '/api/kpi/slow-moving/template',
+                        download: 'Template_Slow_Moving_SPINDO.xlsx',
+                        label: 'Slow Moving (SM)',
+                        desc: 'Periode, SLoc, Material, Batch, PASM',
+                      },
+                      {
+                        href: '/api/kpi/setl/template',
+                        download: 'Template_SETL_SPINDO.xlsx',
+                        label: 'SETL Timeliness',
+                        desc: 'Post.Date, Work Centre, Mvt, SETL',
+                      },
+                      {
+                        href: '/api/kpi/downtime-supply/template',
+                        download: 'Template_Downtime_Supply_SPINDO.xlsx',
+                        label: 'Downtime Supply',
+                        desc: 'Tanggal, Order, Kode Mesin, Tunggu Bahan',
+                      },
+                      {
+                        href: '/api/kpi/change-batch/template',
+                        download: 'Template_Change_Batch_SPINDO.xlsx',
+                        label: 'Change Batch (MB51 309)',
+                        desc: 'SAP MB51 MvT 309 Batch & Quantity',
+                      },
+                      {
+                        href: '/api/kpi/pick-stage/template',
+                        download: 'Template_Pick_Stage_SPINDO.xlsx',
+                        label: 'Pick & Stage (SAP)',
+                        desc: 'Actual GI date, SLoc, Label ID, Picking Qty',
+                      },
+                      {
+                        href: '/api/kpi/material-quality/template',
+                        download: 'Template_Material_Quality_NCR_SPINDO.xlsx',
+                        label: 'Material Quality (NCR)',
+                        desc: 'Occ. Date, NCR, Customer, Area, Status Closing',
+                      },
+                    ].map((tpl) => (
+                      <a
+                        key={tpl.download}
+                        href={tpl.href}
+                        download={tpl.download}
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          setShowTemplatesInMenu(false);
+                        }}
+                        className="flex items-start gap-2 px-2.5 py-1.5 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors"
+                      >
+                        <Download size={12} className="text-[var(--neu-text-muted)] shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="text-[11.5px] font-bold text-[var(--neu-text)] leading-tight">
+                            {tpl.label}
+                          </div>
+                          <div className="text-[10px] text-[var(--neu-text-muted)] truncate">
+                            {tpl.desc}
+                          </div>
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Compact Input KPI Dropdown */}
+        {canManage && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setAddMenuOpen((v) => !v);
+                setExportMenuOpen(false);
+                setShowTemplatesInMenu(false);
+                setDataMenuOpen(false);
+              }}
+              className="h-9 px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus size={14} />
+              <span className="hidden sm:inline">Input KPI</span>
+              <ChevronDown
+                size={13}
+                className={cn('transition-transform', addMenuOpen && 'rotate-180')}
+              />
+            </button>
+
+            {addMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setAddMenuOpen(false)}
+                />
+                <div className="absolute right-0 mt-2 w-56 neu-float p-1.5 z-40 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setImportModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer"
+                  >
+                    <Upload size={14} className="text-[var(--neu-accent)] shrink-0" />
+                    <div>
+                      <div className="text-xs font-extrabold text-[var(--neu-text)]">Upload Data KPI</div>
+                      <div className="text-[10px] text-[var(--neu-text-muted)]">Import Excel / form SPINDO</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setCreateModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer"
+                  >
+                    <Plus size={14} className="text-[var(--neu-green)] shrink-0" />
+                    <div>
+                      <div className="text-xs font-extrabold text-[var(--neu-text)]">Buat Scorecard</div>
+                      <div className="text-[10px] text-[var(--neu-text-muted)]">Buat scorecard karyawan baru</div>
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </PageHeader>
+
+      <div className="max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 py-5 sm:py-6 space-y-5">
+        {/* Top Tab Navigation (Minimalist Single-Row) */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden">
+          <div className="neu-inset-sm p-1 rounded-2xl inline-flex flex-wrap items-center gap-1 max-w-full">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('scorecard');
+                setDataMenuOpen(false);
+              }}
+              className={cn(
+                'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
+                activeTab === 'scorecard'
+                  ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                  : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+              )}
+            >
+              <LayoutGrid size={14} />
+              Scorecard
+            </button>
+
+            {/* Grouped Dropdown for 5 Supporting Data Tabs */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDataMenuOpen((prev) => !prev)}
+                className={cn(
+                  'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
+                  activeTab === 'change_batch' ||
+                    activeTab === 'slow_moving' ||
+                    activeTab === 'setl' ||
+                    activeTab === 'downtime_supply' ||
+                    activeTab === 'pick_stage' ||
+                    activeTab === 'material_quality'
+                    ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                    : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                )}
+              >
+                <Package size={14} />
+                <span>
+                  {activeTab === 'change_batch'
+                    ? 'Data: Change Batch'
+                    : activeTab === 'slow_moving'
+                      ? 'Data: Slow Moving'
+                      : activeTab === 'setl'
+                        ? 'Data: SETL'
+                        : activeTab === 'downtime_supply'
+                          ? 'Data: Downtime'
+                          : activeTab === 'pick_stage'
+                            ? 'Data: Pick & Stage'
+                            : activeTab === 'material_quality'
+                              ? 'Data: Material Quality'
+                              : 'Data Pendukung'}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={cn('transition-transform', dataMenuOpen && 'rotate-180')}
+                />
+              </button>
+
+              {dataMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setDataMenuOpen(false)}
+                  />
+                  <div className="absolute left-0 mt-2 w-60 neu-float p-1.5 z-40 space-y-0.5">
+                    {(
+                      [
+                        { id: 'change_batch', label: 'Change Batch', desc: 'MB51 MvT 309', icon: ArrowLeftRight },
+                        { id: 'slow_moving', label: 'Slow Moving (SM)', desc: 'Pemanfaatan stok SM', icon: Package },
+                        { id: 'setl', label: 'SETL Timeliness', desc: 'Ketepatan transaksi', icon: Clock },
+                        { id: 'downtime_supply', label: 'Downtime Supply', desc: 'WIP Supply Rate', icon: Timer },
+                        { id: 'pick_stage', label: 'Pick & Stage', desc: 'Akurasi SAP picking', icon: ClipboardCheck },
+                        { id: 'material_quality', label: 'Material Quality (NCR)', desc: 'Closing Rate NCR (Close/Open)', icon: ShieldCheck },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setDataMenuOpen(false);
+                        }}
+                        className={cn(
+                          'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer',
+                          activeTab === item.id
+                            ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]'
+                            : 'hover:bg-[var(--neu-row-hover)] text-[var(--neu-text)]'
+                        )}
+                      >
+                        <item.icon size={14} className="shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold leading-tight">{item.label}</div>
+                          <div className="text-[10px] text-[var(--neu-text-muted)]">{item.desc}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {(
+              [
+                { id: 'ranking', label: `Ranking (${filteredAssessments.length})`, icon: Trophy },
+                { id: 'templates', label: 'Template', icon: Settings2 },
+                { id: 'logs', label: 'Riwayat', icon: History },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setDataMenuOpen(false);
+                }}
+                className={cn(
+                  'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
+                  activeTab === tab.id
+                    ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                    : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                )}
+              >
+                <tab.icon size={14} />
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Search, Period & User Owner Filter */}
+          {(((activeTab === 'scorecard' || activeTab === 'ranking') && assessments.length > 0) ||
+            (isGlobalScope && availableOwners.length > 0 && activeTab !== 'templates')) && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isGlobalScope && availableOwners.length > 0 && (
+                <select
+                  value={
+                    activeTab === 'scorecard' || activeTab === 'ranking' || activeTab === 'logs'
+                      ? selectedOwner || currentUsername
+                      : panelOwner || currentUsername
+                  }
+                  onChange={(e) => handleSelectOwner(e.target.value)}
+                  className="neu-input h-9 px-3 rounded-xl text-xs font-bold shrink-0"
+                  aria-label="Filter user KPI"
+                  title="Filter data KPI per user"
+                >
+                  {ownerSelectOptions.map((owner) => (
+                    <option key={owner} value={owner}>
+                      {owner === currentUsername ? `User: ${owner} (Saya)` : `User: ${owner}`}
+                    </option>
+                  ))}
+                  {(activeTab === 'scorecard' ||
+                    activeTab === 'ranking' ||
+                    activeTab === 'logs') && (
+                    <option value={KPI_OWNER_ALL}>Semua User</option>
+                  )}
+                </select>
+              )}
+
+              {(activeTab === 'scorecard' || activeTab === 'ranking') && assessments.length > 0 && (
+                <>
+                  <div className="relative">
+                    <Search
+                      size={13}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--neu-text-muted)]"
+                    />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari nama / absen..."
+                      className="neu-input h-9 pl-8 pr-3 rounded-xl text-xs font-semibold w-44"
+                    />
+                  </div>
+
+                  <select
+                    value={selectedPeriode}
+                    onChange={(e) =>
+                      setSelectedPeriode(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                    }
+                    className="neu-input h-9 px-3 rounded-xl text-xs font-bold font-mono shrink-0"
+                  >
+                    <option value="all">Semua Periode</option>
+                    {availablePeriods.map((yr) => (
+                      <option key={yr} value={yr}>
+                        Tahun {yr}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Error banner */}
+        {errorMsg && (
+          <div className="neu-card p-4 bg-[var(--neu-red-soft)] border border-[var(--neu-red)]/30 text-[var(--neu-red)] text-xs font-bold flex items-center justify-between gap-3">
+            <span className="flex items-center gap-2">
+              <AlertCircle size={15} /> {errorMsg}
+            </span>
+            <button
+              type="button"
+              onClick={() => loadKpiData()}
+              className="px-3 py-1.5 rounded-lg neu-btn text-xs cursor-pointer"
+            >
+              Muat Ulang
+            </button>
+          </div>
+        )}
+
+        {/* Loading state */}
+        {loading ? (
+          <div className="neu-card p-12 flex flex-col items-center justify-center gap-3">
+            <Loader2 size={28} className="animate-spin text-[var(--neu-accent)]" />
+            <p className="text-xs font-semibold text-[var(--neu-text-muted)]">
+              Memuat data penilaian KPI...
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* TAB 1: SCORECARD & FORM KPI */}
+            {activeTab === 'scorecard' && (
+              <>
+                {assessments.length === 0 ? (
+                  <div className="neu-card p-8 sm:p-12 text-center space-y-4">
+                    <div className="w-16 h-16 mx-auto rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+                      <Award size={30} />
+                    </div>
+                    <div className="max-w-xl mx-auto space-y-2">
+                      <h2 className="text-base font-extrabold text-[var(--neu-text)]">
+                        Belum Ada Scorecard KPI
+                      </h2>
+                      <p className="text-xs text-[var(--neu-text-muted)] leading-relaxed">
+                        {canManage
+                          ? 'Tab ini menarik dan menggabungkan nilai otomatis dari tab pendukung (Slow Moving, SETL Timeliness, dll) ke Form KPI SPINDO SKF/MR/WHT/X/02. Buat Scorecard baru terlebih dahulu atau upload file Form KPI yang sudah ada.'
+                          : 'Belum ada scorecard penilaian KPI untuk cakupan gudang Anda pada periode ini.'}
+                      </p>
+
+                      {(Object.keys(moduleAvailability.slowMoving).length > 0 ||
+                        Object.keys(moduleAvailability.setl).length > 0 ||
+                        Object.keys(moduleAvailability.downtimeSupply ?? {}).length > 0 ||
+                        Object.keys(moduleAvailability.changeBatch ?? {}).length > 0 ||
+                        Object.keys(moduleAvailability.pickStage ?? {}).length > 0 ||
+                        Object.keys(moduleAvailability.materialQuality ?? {}).length > 0) && (
+                        <div className="mt-3 p-3 rounded-2xl neu-inset-sm text-left text-[11px] space-y-1">
+                          <div className="font-extrabold text-[var(--neu-green)] flex items-center gap-1.5">
+                            <CheckCircle2 size={13} /> Data Terupload di Tab Pendukung Siap Ditarik:
+                          </div>
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {Object.entries(moduleAvailability.changeBatch ?? {}).map(([yr, info]) => (
+                              <button
+                                key={`cb-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('change_batch')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                Change Batch {yr}: {info.monthsCount} bln ({info.changeBatchRows} err/{info.totalRows})
+                              </button>
+                            ))}
+                            {Object.entries(moduleAvailability.slowMoving).map(([yr, info]) => (
+                              <button
+                                key={`sm-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('slow_moving')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                Slow Moving {yr}: {info.monthsCount} bln ({info.totalRows.toLocaleString('id-ID')} batch)
+                              </button>
+                            ))}
+                            {Object.entries(moduleAvailability.setl).map(([yr, info]) => (
+                              <button
+                                key={`setl-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('setl')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                SETL {yr}: {info.monthsCount} bln ({info.validRows}/{info.totalRows} valid)
+                              </button>
+                            ))}
+                            {Object.entries(moduleAvailability.downtimeSupply ?? {}).map(([yr, info]) => (
+                              <button
+                                key={`ds-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('downtime_supply')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                Downtime Supply {yr}: {info.monthsCount} bln ({info.onTimeRows}/{info.totalRows} on-time)
+                              </button>
+                            ))}
+                            {Object.entries(moduleAvailability.pickStage ?? {}).map(([yr, info]) => (
+                              <button
+                                key={`ps-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('pick_stage')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                Pick &amp; Stage {yr}: {info.monthsCount} bln ({info.accurateRows}/{info.totalRows} ok)
+                              </button>
+                            ))}
+                            {Object.entries(moduleAvailability.materialQuality ?? {}).map(([yr, info]) => (
+                              <button
+                                key={`mq-${yr}`}
+                                type="button"
+                                onClick={() => setActiveTab('material_quality')}
+                                className="px-2.5 py-1 rounded-lg bg-[var(--neu-surface)] text-[var(--neu-text)] font-mono text-[10.5px] font-bold shadow-[var(--neu-shadow-xs)] cursor-pointer"
+                              >
+                                Material Quality {yr}: {info.monthsCount} bln ({info.closedRows}/{info.totalRows} closed)
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {canManage && (
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setCreateModalOpen(true)}
+                          className="h-10 px-5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-2 cursor-pointer"
+                        >
+                          <Plus size={14} /> Buat Scorecard &amp; Tarik Data Tab
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setImportModalOpen(true)}
+                          className="h-10 px-4 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 cursor-pointer"
+                        >
+                          <Upload size={14} /> Upload Form Excel KPI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleQuickLoadSample}
+                          disabled={loadingSample}
+                          className="h-10 px-4 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-2 cursor-pointer"
+                        >
+                          {loadingSample ? (
+                            <Loader2 size={14} className="animate-spin" />
+                          ) : (
+                            <Sparkles size={14} />
+                          )}
+                          Muat Contoh Data (MULYONO 2026)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : !selectedAssessment ? (
+                  <div className="neu-card p-8 text-center space-y-2.5 text-xs text-[var(--neu-text-muted)]">
+                    <div>Tidak ada karyawan yang cocok dengan filter aktif.</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSelectedPeriode('all');
+                        setSelectedGudang('all');
+                      }}
+                      className="h-8 px-3 rounded-xl font-bold neu-btn text-[var(--neu-accent)] cursor-pointer"
+                    >
+                      Reset Filter
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-5">
+                    {pullToast && (
+                      <div className="p-3 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2 print:hidden">
+                        <CheckCircle2 size={15} /> {pullToast}
+                      </div>
+                    )}
+
+                    {/* Minimalist Top Bar: Employee Switcher + Sync Controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 print:hidden">
+                      <div className="flex flex-wrap items-center gap-2">
+                            {availableGudangs.length > 1 && (
+                              <select
+                                value={selectedGudang}
+                                onChange={(e) => {
+                                  setSelectedGudang(
+                                    e.target.value === 'all' ? 'all' : Number(e.target.value)
+                                  );
+                                  setEmployeeMenuOpen(false);
+                                }}
+                                className="neu-input h-8 px-2.5 rounded-xl text-xs font-bold"
+                                aria-label="Filter gudang"
+                              >
+                                <option value="all">Semua Gudang</option>
+                                {availableGudangs.map((gid) => (
+                                  <option key={gid} value={gid}>
+                                    {gid === 0 ? 'Dept / Global' : `Gudang ${gid}`}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            {/* Minimalist Employee Dropdown Filter */}
+                            <div className="relative">
+                              <button
+                                type="button"
+                                disabled={filteredAssessments.length <= 1}
+                                onClick={() => {
+                                  setEmployeeMenuOpen((v) => !v);
+                                  setDataMenuOpen(false);
+                                  setExportMenuOpen(false);
+                                  setAddMenuOpen(false);
+                                }}
+                                className={cn(
+                                  'h-8 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 transition-all',
+                                  filteredAssessments.length > 1
+                                    ? 'cursor-pointer'
+                                    : 'cursor-default'
+                                )}
+                              >
+                                <span className="text-[var(--neu-text)] truncate max-w-[180px]">
+                                  {selectedAssessment.employeeName}
+                                </span>
+                                {isGlobalScope &&
+                                  selectedOwner === KPI_OWNER_ALL &&
+                                  selectedAssessment.createdBy && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[var(--neu-inset-bg)] text-[10px] font-mono text-[var(--neu-text-muted)] shrink-0">
+                                      {selectedAssessment.createdBy}
+                                    </span>
+                                  )}
+                                <span
+                                  className={cn(
+                                    'px-1.5 py-0.2 rounded text-[10px] font-extrabold font-mono',
+                                    gradeBadgeClass(
+                                      selectedAssessment.activeMonths > 0
+                                        ? selectedAssessment.finalGrade
+                                        : null
+                                    )
+                                  )}
+                                >
+                                  {selectedAssessment.activeMonths > 0
+                                    ? `${selectedAssessment.finalGrade} ${selectedAssessment.avgScore}`
+                                    : '—'}
+                                </span>
+                                {filteredAssessments.length > 1 && (
+                                  <>
+                                    <span className="text-[10px] font-mono text-[var(--neu-text-muted)]">
+                                      ({filteredAssessments.length})
+                                    </span>
+                                    <ChevronDown
+                                      size={13}
+                                      className={cn(
+                                        'text-[var(--neu-text-muted)] transition-transform',
+                                        employeeMenuOpen && 'rotate-180'
+                                      )}
+                                    />
+                                  </>
+                                )}
+                              </button>
+
+                              {employeeMenuOpen && filteredAssessments.length > 1 && (
+                                <>
+                                  <div
+                                    className="fixed inset-0 z-30"
+                                    onClick={() => setEmployeeMenuOpen(false)}
+                                  />
+                                  <div className="absolute left-0 mt-1.5 w-72 max-h-72 overflow-y-auto neu-float p-1.5 z-40 space-y-0.5">
+                                    {filteredAssessments.map((a) => {
+                                      const active = selectedAssessment.id === a.id;
+                                      return (
+                                        <button
+                                          key={a.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedId(a.id);
+                                            setEmployeeMenuOpen(false);
+                                          }}
+                                          className={cn(
+                                            'w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer',
+                                            active
+                                              ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]'
+                                              : 'hover:bg-[var(--neu-row-hover)] text-[var(--neu-text)]'
+                                          )}
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="text-xs font-extrabold truncate">
+                                              {a.employeeName}
+                                            </div>
+                                            <div className="text-[10px] text-[var(--neu-text-muted)] truncate">
+                                              {a.jabatan} ·{' '}
+                                              {a.gudangId ? `Gudang ${a.gudangId}` : 'Dept'} ·{' '}
+                                              {a.periode}
+                                              {isGlobalScope &&
+                                              selectedOwner === KPI_OWNER_ALL &&
+                                              a.createdBy
+                                                ? ` · ${a.createdBy}`
+                                                : ''}
+                                            </div>
+                                          </div>
+                                          <span
+                                            className={cn(
+                                              'px-1.5 py-0.5 rounded text-[10px] font-extrabold font-mono shrink-0',
+                                              gradeBadgeClass(
+                                                a.activeMonths > 0 ? a.finalGrade : null
+                                              )
+                                            )}
+                                          >
+                                            {a.activeMonths > 0
+                                              ? `${a.finalGrade} ${a.avgScore}`
+                                              : '—'}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {canManage && (
+                            <div className="flex items-center gap-2 ml-auto">
+                              <button
+                                type="button"
+                                disabled={pullingModules}
+                                onClick={() => handlePullModules(selectedAssessment.id)}
+                                title="Tarik data terbaru dari tab pendukung ke scorecard"
+                                className="h-8 px-3 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-1.5 cursor-pointer"
+                              >
+                                {pullingModules ? (
+                                  <Loader2 size={13} className="animate-spin" />
+                                ) : (
+                                  <RefreshCw size={13} />
+                                )}
+                                <span>Sinkronkan</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                    {/* Unified Executive Overview Card (4 Metrics + Charts) */}
+                    {selectedInsights && (
+                      <div className="neu-card overflow-hidden print:hidden">
+                        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--neu-divider)]">
+                          {/* Metric 1: Skor YTD */}
+                          <div className="px-4 py-3.5 space-y-1">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                              Skor YTD
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)] leading-none">
+                                {selectedInsights.summary.avgScore}
+                              </span>
+                              <span
+                                className={cn(
+                                  'px-2 py-0.5 rounded-md text-xs font-extrabold',
+                                  gradeBadgeClass(
+                                    selectedInsights.summary.activeMonths > 0
+                                      ? selectedInsights.summary.finalGrade
+                                      : null
+                                  )
+                                )}
+                              >
+                                {selectedInsights.summary.activeMonths > 0
+                                  ? selectedInsights.summary.finalGrade
+                                  : '—'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[var(--neu-text-muted)] font-mono">
+                              {selectedInsights.summary.activeMonths}/12 bln
+                              {Math.abs(
+                                selectedInsights.summary.rawAvgScore -
+                                  selectedInsights.summary.avgScore
+                              ) > 0.01 && ` · ${selectedInsights.summary.rawAvgScore}`}
+                            </div>
+                          </div>
+
+                          {/* Metric 2: Bulan Terakhir */}
+                          <div className="px-4 py-3.5 space-y-1">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                              Terakhir · {selectedInsights.latestMonth?.shortLabel ?? '—'}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)] leading-none">
+                                {selectedInsights.latestMonth?.totalPoints !== null &&
+                                selectedInsights.latestMonth?.totalPoints !== undefined
+                                  ? fmtPtsId(selectedInsights.latestMonth.totalPoints, 0)
+                                  : '—'}
+                              </span>
+                              {selectedInsights.latestMonth?.grade && (
+                                <span
+                                  className={cn(
+                                    'px-2 py-0.5 rounded-md text-xs font-extrabold',
+                                    gradeBadgeClass(selectedInsights.latestMonth.grade)
+                                  )}
+                                >
+                                  {selectedInsights.latestMonth.grade}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] flex items-center gap-1">
+                              {selectedInsights.deltaLatest !== null ? (
+                                <span
+                                  className={cn(
+                                    'font-bold flex items-center gap-0.5',
+                                    selectedInsights.deltaLatest >= 0
+                                      ? 'text-[var(--neu-green)]'
+                                      : 'text-[var(--neu-red)]'
+                                  )}
+                                >
+                                  {selectedInsights.deltaLatest >= 0 ? (
+                                    <TrendingUp size={11} />
+                                  ) : (
+                                    <TrendingDown size={11} />
+                                  )}
+                                  {selectedInsights.deltaLatest >= 0 ? '+' : ''}
+                                  {selectedInsights.deltaLatest} vs bln lalu
+                                </span>
+                              ) : (
+                                <span className="text-[var(--neu-text-muted)]">—</span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Metric 3: On-Target */}
+                          <div className="px-4 py-3.5 space-y-1">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                              On-Target
+                            </div>
+                            <div className="text-2xl font-extrabold font-mono text-[var(--neu-green)] leading-none">
+                              {selectedInsights.onTargetCount}
+                              <span className="text-sm font-bold text-[var(--neu-text-muted)]">
+                                {' '}
+                                / {selectedInsights.totalIndicators}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[var(--neu-text-muted)]">
+                              ≥ Very Good (100%)
+                            </div>
+                          </div>
+
+                          {/* Metric 4: Perlu Perhatian */}
+                          <div className="px-4 py-3.5 space-y-1 min-w-0">
+                            <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                              Perlu Perhatian ({selectedInsights.attentionCount})
+                            </div>
+                            {selectedInsights.weakest ? (
+                              <>
+                                <div
+                                  className="text-sm font-extrabold text-[var(--neu-text)] truncate"
+                                  title={selectedInsights.weakest.name}
+                                >
+                                  {selectedInsights.weakest.name}
+                                </div>
+                                <div className="text-[11px] font-mono font-bold text-[var(--neu-red)]">
+                                  {selectedInsights.weakest.avgPts !== null
+                                    ? `${fmtPtsId(selectedInsights.weakest.avgPts, 1)} / ${selectedInsights.weakest.weight} pt (${fmtPctId(selectedInsights.weakest.avgAch)})`
+                                    : `Belum diisi · bobot ${selectedInsights.weakest.weight} pt`}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="text-xs font-bold text-[var(--neu-green)] pt-1">
+                                Semua on-target
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Embedded Charts */}
+                        <div className="border-t border-[var(--neu-divider)]">
+                          <KpiCharts assessment={selectedAssessment} embedded />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Official Matrix Table */}
+                    <KpiMatrixTable
+                      assessment={selectedAssessment}
+                      canManage={canManage}
+                      onUpdated={(updated) => {
+                        setAssessments((prev) =>
+                          prev.map((a) => (a.id === updated.id ? updated : a))
+                        );
+                      }}
+                      onDeleted={(id) => {
+                        setAssessments((prev) => prev.filter((a) => a.id !== id));
+                        setSelectedId('');
+                      }}
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* TAB: CHANGE BATCH ACCURACY RATE */}
+            {activeTab === 'change_batch' && (
+              <KpiChangeBatchPanel
+                assessments={assessments}
+                canManage={canManage}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 2: SLOW MOVING (PEMANFAATAN SM) */}
+            {activeTab === 'slow_moving' && (
+              <KpiSlowMovingPanel
+                assessments={assessments}
+                canManage={canManage}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 3: SETL TRANSACTION TIMELINESS */}
+            {activeTab === 'setl' && (
+              <KpiSetlPanel
+                assessments={assessments}
+                canManage={canManage}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 4: DOWNTIME SUPPLY (WIP SUPPLY RATE) */}
+            {activeTab === 'downtime_supply' && (
+              <KpiDowntimeSupplyPanel
+                assessments={assessments}
+                canManage={canManage}
+                canManageMachines={canManageTemplates}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 5: PICK & STAGE ACCURACY RATE */}
+            {activeTab === 'pick_stage' && (
+              <KpiPickStagePanel
+                assessments={assessments}
+                canManage={canManage}
+                canManageSettings={canManageTemplates}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 6: MATERIAL QUALITY (NCR CLOSING RATE) */}
+            {activeTab === 'material_quality' && (
+              <KpiMaterialQualityPanel
+                assessments={assessments}
+                canManage={canManage}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 3: EMPLOYEE RANKING / COMPARISON */}
+            {activeTab === 'ranking' && (
+              <div className="neu-card p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[var(--neu-text)]">
+                      Perbandingan & Ranking KPI Karyawan
+                    </h3>
+                    <p className="text-[11px] text-[var(--neu-text-muted)]">
+                      Klik baris karyawan untuk membuka scorecard detailnya
+                    </p>
+                  </div>
+                </div>
+
+                {filteredAssessments.length === 0 ? (
+                  <p className="text-xs text-[var(--neu-text-muted)] py-8 text-center">
+                    Belum ada data KPI untuk dibandingkan.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-[var(--neu-border-subtle)]">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[var(--neu-inset-bg)] text-[var(--neu-text-secondary)]">
+                        <tr>
+                          <th className="px-3 py-2.5 text-center w-12">#</th>
+                          <th className="px-3 py-2.5 text-left">Nama</th>
+                          <th className="px-3 py-2.5 text-left">No. Absen</th>
+                          <th className="px-3 py-2.5 text-left">Jabatan</th>
+                          <th className="px-3 py-2.5 text-left">Department</th>
+                          <th className="px-3 py-2.5 text-center">Periode</th>
+                          <th className="px-3 py-2.5 text-center">Bulan Terisi</th>
+                          <th className="px-3 py-2.5 text-right">Rata2 Skor</th>
+                          <th className="px-3 py-2.5 text-center">Grade</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--neu-divider)]">
+                        {filteredAssessments.map((a, idx) => (
+                          <tr
+                            key={a.id}
+                            onClick={() => {
+                              setSelectedId(a.id);
+                              setActiveTab('scorecard');
+                            }}
+                            className="hover:bg-[var(--neu-row-hover)] cursor-pointer transition-colors"
+                          >
+                            <td className="px-3 py-2.5 text-center font-mono font-bold text-[var(--neu-text-muted)]">
+                              {idx + 1}
+                            </td>
+                            <td className="px-3 py-2.5 font-extrabold text-[var(--neu-text)]">
+                              <span>{a.employeeName}</span>
+                              {isGlobalScope && selectedOwner === KPI_OWNER_ALL && a.createdBy && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--neu-inset-bg)] text-[10px] font-mono font-semibold text-[var(--neu-text-muted)]">
+                                  {a.createdBy}
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-[var(--neu-text-secondary)]">
+                              {a.absentNo || '—'}
+                            </td>
+                            <td className="px-3 py-2.5 text-[var(--neu-text-secondary)]">{a.jabatan}</td>
+                            <td className="px-3 py-2.5 text-[var(--neu-text-secondary)]">{a.department}</td>
+                            <td className="px-3 py-2.5 text-center font-mono font-bold">{a.periode}</td>
+                            <td className="px-3 py-2.5 text-center font-mono">{a.activeMonths} / 12</td>
+                            <td className="px-3 py-2.5 text-right font-mono font-extrabold text-sm">
+                              {a.avgScore}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <span
+                                className={cn(
+                                  'inline-block px-2.5 py-0.5 rounded-lg text-xs font-extrabold',
+                                  gradeBadgeClass(a.finalGrade)
+                                )}
+                              >
+                                {a.finalGrade}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: TEMPLATE & SCORING RULES */}
+            {activeTab === 'templates' && (
+              <KpiTemplateManager
+                templates={templates}
+                assessments={assessments}
+                canManage={canManageTemplates}
+                onRefresh={() => void loadKpiData(selectedId)}
+              />
+            )}
+
+            {/* TAB 4: UPLOAD LOGS */}
+            {activeTab === 'logs' && (
+              <div className="neu-card p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-extrabold text-[var(--neu-text)]">
+                    Riwayat Upload Data KPI
+                  </h3>
+                  <p className="text-[11px] text-[var(--neu-text-muted)]">
+                    Catatan 20 aktivitas import Excel KPI terakhir
+                  </p>
+                </div>
+
+                {uploadLogs.length === 0 ? (
+                  <p className="text-xs text-[var(--neu-text-muted)] py-8 text-center">
+                    Belum ada riwayat upload.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto rounded-2xl border border-[var(--neu-border-subtle)]">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[var(--neu-inset-bg)] text-[var(--neu-text-secondary)]">
+                        <tr>
+                          <th className="px-3 py-2.5 text-left">Waktu</th>
+                          <th className="px-3 py-2.5 text-left">Nama File</th>
+                          <th className="px-3 py-2.5 text-center">Format</th>
+                          <th className="px-3 py-2.5 text-center">Karyawan</th>
+                          <th className="px-3 py-2.5 text-center">Entri</th>
+                          <th className="px-3 py-2.5 text-left">Oleh</th>
+                          <th className="px-3 py-2.5 text-left">Ringkasan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--neu-divider)]">
+                        {uploadLogs.map((log) => (
+                          <tr key={log.id} className="hover:bg-[var(--neu-row-hover)]">
+                            <td className="px-3 py-2.5 font-mono text-[11px] text-[var(--neu-text-muted)] whitespace-nowrap">
+                              {new Date(log.createdAt).toLocaleString('id-ID')}
+                            </td>
+                            <td className="px-3 py-2.5 font-bold text-[var(--neu-text)]">
+                              {log.fileName}
+                            </td>
+                            <td className="px-3 py-2.5 text-center">
+                              <span className="neu-chip">
+                                {log.uploadFormat === 'spindo_form'
+                                  ? 'Form SPINDO'
+                                  : log.uploadFormat === 'raw_slow_moving'
+                                    ? 'Slow Moving'
+                                    : log.uploadFormat === 'raw_setl'
+                                      ? 'SETL Timeliness'
+                                      : log.uploadFormat === 'raw_downtime_supply'
+                                        ? 'Downtime Supply'
+                                        : log.uploadFormat === 'raw_change_batch'
+                                          ? 'Change Batch'
+                                          : log.uploadFormat === 'raw_pick_stage'
+                                            ? 'Pick & Stage'
+                                            : log.uploadFormat === 'raw_material_quality'
+                                              ? 'Material Quality (NCR)'
+                                              : 'Data Mentah'}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono font-bold">
+                              {log.recordsAffected}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-mono">
+                              {log.entriesAffected}
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold">{log.uploadedBy}</td>
+                            <td className="px-3 py-2.5 text-[11px] text-[var(--neu-text-secondary)]">
+                              {log.summaryNote || '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Modals */}
+      <KpiPdfPreviewModal
+        open={Boolean(pdfPreview)}
+        previewUrl={pdfPreview?.url ?? null}
+        fileName={pdfPreview?.fileName ?? 'KPI.pdf'}
+        employeeName={pdfPreview?.assessment.employeeName ?? ''}
+        periode={pdfPreview?.assessment.periode ?? ''}
+        onClose={closePdfPreview}
+        onPrint={() => {
+          if (pdfPreview) void handlePrintPdf(pdfPreview.assessment);
+        }}
+      />
+
+      {canManage && (
+        <>
+          <KpiCreateScorecardModal
+            open={createModalOpen}
+            onClose={() => setCreateModalOpen(false)}
+            templates={templates}
+            allowedGudangs={allowedGudangs}
+            onCreated={(newId) => void reloadAfterSelfMutation(newId)}
+          />
+          <KpiImportModal
+            open={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            templates={templates}
+            allowedGudangs={allowedGudangs}
+            onImported={(firstId) => void reloadAfterSelfMutation(firstId)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function KpiPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <Loader2 className="animate-spin text-[var(--neu-accent)]" size={26} />
+        </div>
+      }
+    >
+      <KpiPageContent />
+    </Suspense>
+  );
+}

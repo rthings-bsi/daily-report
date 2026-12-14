@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { FileUp, LayoutDashboard, Layout, TrendingUp, Upload, Check, X, Filter, Package, Box, Copy, Loader2, AlertCircle, Download } from 'lucide-react';
+import { FileUp, LayoutDashboard, TrendingUp, Upload, Check, X, Filter, Copy, Loader2, AlertCircle, Download } from 'lucide-react';
 import { copyDashboardToClipboard } from '@/lib/clipboard-capture';
 import { useRouter } from 'next/navigation';
 import { parseSapExcel, ProcessedMovement, MovementStats, calculateStats, ProcessedStock, getShiftFromTime, getOperationalDateStr } from '@/lib/excel-parser';
@@ -13,8 +13,6 @@ import {
 } from '@/lib/aggregation';
 import { getUserGudang, filterByGudang, filterByGudangList, getGudangPrefix, gudangFromSloc, reclassify311, removeInternalTfSloc, classifyBatch, isPenampunganSloc } from '@/lib/gudang';
 import { filterEnabledMovements, filterEnabledWorkCenters, getMovementInfo } from '@/lib/sap-mapping';
-import { StatsCard } from '@/components/StatsCard';
-import { MovementTable } from '@/components/MovementTable';
 import { MovementChart } from '@/components/MovementChart';
 import { WorkCenterBreakdown } from '@/components/WorkCenterBreakdown';
 import { StockReport, StockReportSummary } from '@/components/StockReport';
@@ -88,7 +86,7 @@ export default function Home() {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [viewMode, setViewMode] = useState<'dashboard' | 'report' | 'analytics'>('dashboard');
+  const [viewMode, setViewMode] = useState<'dashboard' | 'analytics'>('dashboard');
   const [filterOpen, setFilterOpen] = useState(false);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedGudang, setSelectedGudang] = useState<number | null>(null);
@@ -593,7 +591,7 @@ export default function Home() {
         router.replace('/repair-packing');
       } else if (!hasDashboardAccess) {
         const firstModule = userPerms.find((p: string) =>
-          ['repair-packing', 'pipa-nc', 'audit-sloc', 'upload'].includes(p)
+          ['repair-packing', 'pipa-nc', 'delivery-performance', 'audit-sloc', 'upload'].includes(p)
         );
         router.replace(firstModule ? `/${firstModule}` : '/login');
       } else if (session?.user?.role !== 'admin' && !isMerger && session?.user?.gudangId) {
@@ -948,7 +946,6 @@ export default function Home() {
           <div className="flex neu-inset-sm rounded-xl p-1">
             {[
               { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
-              { id: 'report' as const, label: 'Report', icon: Layout },
               { id: 'analytics' as const, label: 'Analytics', icon: TrendingUp },
             ].map((tab) => {
               const activeTab = viewMode === tab.id;
@@ -1024,410 +1021,173 @@ export default function Home() {
             >
               <AnalyticsDashboard />
             </motion.div>
-          ) : viewMode === 'report' ? (
-            <motion.div
-              key="report"
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: easeOut }}
-              className="flex flex-col gap-5 sm:gap-6 pb-8"
-              data-purpose="report-mode-container"
-            >
-              {/* Row 1: KPI Cards */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <StatsCard
-                  title="Total Inbound"
-                  value={
-                    filteredStats
-                      ? (filteredStats.totalIncoming / 1000).toLocaleString('id-ID', {
-                          minimumFractionDigits: 1,
-                          maximumFractionDigits: 1,
-                        })
-                      : '0'
-                  }
-                  unit="TON"
-                  subtitle={`${filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi masuk`}
-                  type="in"
-                  condensed
-                  delay={0.03}
-                  onClick={handleInboundClick}
-                />
-                <StatsCard
-                  title="Total Outbound"
-                  value={
-                    filteredStats
-                      ? (filteredStats.totalOutgoing / 1000).toLocaleString('id-ID', {
-                          minimumFractionDigits: 1,
-                          maximumFractionDigits: 1,
-                        })
-                      : '0'
-                  }
-                  unit="TON"
-                  subtitle={`${filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi keluar`}
-                  type="out"
-                  condensed
-                  delay={0.06}
-                  onClick={handleOutboundClick}
-                />
-                <StatsCard
-                  title="Net Flow"
-                  value={((filteredStats?.netMovement || 0) / 1000).toLocaleString('id-ID', {
-                    minimumFractionDigits: 1,
-                    maximumFractionDigits: 1,
-                  })}
-                  unit="TON"
-                  subtitle="Selisih material masuk & keluar"
-                  type="net"
-                  condensed
-                  delay={0.09}
-                />
-                <StatsCard
-                  title="Total Transaksi"
-                  value={(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}
-                  unit="TRX"
-                  subtitle="Total pergerakan data SAP"
-                  type="total"
-                  condensed
-                  delay={0.12}
-                />
-              </div>
-
-              {/* Row 2: Pipa NC 5-item Strip */}
-              <div className="neu-card p-5">
-                <div className="flex items-center justify-between px-0.5 mb-3.5">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-[var(--neu-accent)]" />
-                    <h3 className="text-[13.5px] font-extrabold text-[var(--neu-text)] tracking-tight">
-                      Ringkasan Data Pipa NC
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => router.push('/pipa-nc')}
-                    className="text-[12px] font-bold text-[var(--neu-accent)] hover:underline cursor-pointer"
-                  >
-                    Buka Detail Pipa NC
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
-                  {[
-                    {
-                      label: 'GRADE C',
-                      value: pipaNCStats.gradeC.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: `${pipaNCStats.gradeC || 0} batch akhiran C`,
-                      dot: 'var(--neu-amber-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-amber)]',
-                    },
-                    {
-                      label: 'GRADE E',
-                      value: pipaNCStats.gradeE.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: `${pipaNCStats.gradeE || 0} batch akhiran E`,
-                      dot: 'var(--neu-red-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-red)]',
-                    },
-                    {
-                      label: 'TOTAL ITEM',
-                      value: pipaNCStats.totalItem.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: 'Total pipa terdaftar',
-                      dot: 'var(--neu-accent)',
-                      icon: Box,
-                      color: 'text-[var(--neu-accent)]',
-                    },
-                    {
-                      label: 'TOTAL QTY',
-                      value: pipaNCStats.totalQty.toLocaleString('id-ID'),
-                      unit: 'PC',
-                      desc: 'Stok BOM terhitung',
-                      dot: 'var(--neu-purple-bar)',
-                      icon: Package,
-                      color: 'text-[var(--neu-purple)]',
-                    },
-                    {
-                      label: 'TOTAL TONASE',
-                      value: pipaNCStats.totalTonase.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-                      unit: 'TON',
-                      desc: 'Stok EOM aktif',
-                      dot: 'var(--neu-green-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-green)]',
-                      span: 'col-span-2 md:col-span-1',
-                    },
-                  ].map((c) => (
-                    <button
-                      type="button"
-                      key={c.label}
-                      onClick={() => router.push('/pipa-nc')}
-                      className={`p-3.5 rounded-2xl neu-inset-sm hover:bg-[var(--neu-surface)] hover:shadow-[var(--neu-shadow-sm)] transition-neu cursor-pointer text-left ${c.span || ''}`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">{c.label}</span>
-                        <span className={`w-6 h-6 rounded-lg neu-icon-well flex items-center justify-center ${c.color}`}>
-                          <c.icon size={11} strokeWidth={2.4} />
-                        </span>
-                      </div>
-                      <div className="text-[20px] font-extrabold text-[var(--neu-text)] mt-2 tabular-nums leading-none">
-                        {c.value}{' '}
-                        <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">{c.unit}</span>
-                      </div>
-                      <p className="text-[11px] text-[var(--neu-text-muted)] mt-2 truncate flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.dot }} />
-                        {c.desc}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Row 3: Daily Movement & Volume */}
-              <div className="w-full">
-                <MovementChart
-                  data={chartMovements}
-                  condensed={true}
-                  useAllData={true}
-                  selectedGudang={selectedGudang}
-                  startDate={startDate}
-                  endDate={endDate}
-                  selectedShift={selectedShift}
-                />
-              </div>
-
-              {/* Row 4: Stock Classification */}
-              <div className="w-full">
-                <StockClassificationSection
-                  stocks={filteredStocks}
-                  stockSummary={adjustedStockSummary}
-                  movements={statusMovements}
-                />
-              </div>
-
-              {/* Row 5: Work Center + Movement Table */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                <div className="lg:col-span-7 flex flex-col">
-                  <WorkCenterBreakdown data={chartMovements} condensed={true} />
-                </div>
-                <div className="lg:col-span-5 flex flex-col">
-                  <MovementTable data={statusMovements} condensed={true} />
-                </div>
-              </div>
-            </motion.div>
-
           ) : (
-
-          /* ═══════════ FULL DASHBOARD MODE (Tactile Soft UI) ═══════════ */
+            /* ═══════════ EXECUTIVE DASHBOARD (4-Block Unified Layout) ═══════════ */
             <motion.div
               key="dashboard"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="flex flex-col gap-6 pb-12"
+              className="flex flex-col gap-5 pb-10"
             >
-              {/* ─── Tactile Dashboard Banner ─── */}
-              <header
-                className="neu-card px-5 py-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                data-purpose="dashboard-hero-header"
-              >
-                <div className="flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-2xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center font-mono font-extrabold text-sm shrink-0">
-                    {selectedGudang ? `G${selectedGudang}` : (isMerger ? 'MG' : sessionGudang ? `G${sessionGudang}` : 'ALL')}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <h1 className="text-[20px] sm:text-[22px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
-                        Warehouse Dashboard
-                      </h1>
-                      <span className="neu-chip">
-                        {selectedGudang
-                          ? `GUDANG ${selectedGudang}`
-                          : isMerger
-                          ? `MERGER (${mergerGudangIds.join(', ')})`
-                          : sessionGudang
-                          ? `GUDANG ${sessionGudang}`
-                          : 'SEMUA GUDANG'}
-                      </span>
+              {/* ─── Block 1: Unified Executive Summary Panel ─── */}
+              <section className="neu-card overflow-hidden" data-purpose="dashboard-hero-header">
+                {/* Row A: Header Band */}
+                <div className="px-5 py-4 sm:px-6 border-b border-[var(--neu-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center font-mono font-extrabold text-xs shrink-0">
+                      {selectedGudang ? `G${selectedGudang}` : (isMerger ? 'MG' : sessionGudang ? `G${sessionGudang}` : 'ALL')}
                     </div>
-                    <p className="text-[12.5px] text-[var(--neu-text-muted)] mt-1">
-                      Monitoring tonase masuk, keluar, dan klasifikasi pergerakan stok harian
-                    </p>
+                    <div>
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <h1 className="text-[18px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
+                          Warehouse Dashboard
+                        </h1>
+                        <span className="neu-chip">
+                          {selectedGudang
+                            ? `GUDANG ${selectedGudang}`
+                            : isMerger
+                            ? `MERGER (${mergerGudangIds.join(', ')})`
+                            : sessionGudang
+                            ? `GUDANG ${sessionGudang}`
+                            : 'SEMUA GUDANG'}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
+                        {startDate || endDate || selectedShift !== null
+                          ? `${startDate || endDate ? `Periode: ${startDate || 'Awal'} s/d ${endDate || 'Akhir'}` : 'Semua periode'}${
+                              selectedShift !== null ? ` · Shift ${selectedShift}` : ''
+                            }`
+                          : 'Monitoring tonase masuk, keluar & klasifikasi stok harian'}
+                      </p>
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full neu-inset-sm font-mono text-[11px] font-semibold text-[var(--neu-green)]">
-                    <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)]" />
-                    SAP Terhubung
-                  </span>
-                </div>
-              </header>
 
-              {/* ─── KPI Section ─── */}
-              <section aria-label="Key Performance Indicators" data-purpose="hero-kpi-grid">
-                <SectionTitle>Key Performance Indicators</SectionTitle>
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-                  <StatsCard
-                    title="Total Inbound"
-                    value={
-                      filteredStats
-                        ? (filteredStats.totalIncoming / 1000).toLocaleString('id-ID', {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          })
-                        : '0'
-                    }
-                    unit="TON"
-                    subtitle={`${filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi masuk`}
-                    type="in"
-                    delay={0.03}
+                {/* Row B: Primary KPI 4-Column Band */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--neu-divider)]">
+                  <button
+                    type="button"
                     onClick={handleInboundClick}
-                  />
-                  <StatsCard
-                    title="Total Outbound"
-                    value={
-                      filteredStats
-                        ? (filteredStats.totalOutgoing / 1000).toLocaleString('id-ID', {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          })
-                        : '0'
-                    }
-                    unit="TON"
-                    subtitle={`${filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi keluar`}
-                    type="out"
-                    delay={0.06}
-                    onClick={handleOutboundClick}
-                  />
-                  <StatsCard
-                    title="Net Flow"
-                    value={((filteredStats?.netMovement || 0) / 1000).toLocaleString('id-ID', {
-                      minimumFractionDigits: 1,
-                      maximumFractionDigits: 1,
-                    })}
-                    unit="TON"
-                    subtitle="Selisih material masuk & keluar"
-                    type="net"
-                    delay={0.09}
-                  />
-                  <StatsCard
-                    title="Total Transaksi"
-                    value={(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}
-                    unit="TRX"
-                    subtitle="Total row data dari SAP"
-                    type="total"
-                    delay={0.12}
-                  />
-                </div>
-              </section>
-
-              {/* ─── Pipa NC Section ─── */}
-              <section aria-label="Data Pipa NC Secondary Stats Bar" data-purpose="pipa-nc-stats-bar">
-                <div className="flex items-center justify-between px-0.5 mb-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-2.5 h-2.5 rounded-full neu-inset-sm flex items-center justify-center">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
+                    className="px-5 py-4 flex flex-col justify-between gap-1 text-left hover:bg-[var(--neu-row-hover)]/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                        <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)] shrink-0" />
+                        Total Inbound
+                      </span>
+                      <span className="text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
                     </div>
-                    <h2 className="font-mono text-[11px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                      Data Pipa NC
-                    </h2>
+                    <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
+                      {(filteredStats ? filteredStats.totalIncoming / 1000 : 0).toLocaleString('id-ID', {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}{' '}
+                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                    </div>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">
+                      {filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi masuk
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOutboundClick}
+                    className="px-5 py-4 flex flex-col justify-between gap-1 text-left hover:bg-[var(--neu-row-hover)]/60 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 w-full">
+                      <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                        <span className="w-2 h-2 rounded-full bg-[var(--neu-red-bar)] shrink-0" />
+                        Total Outbound
+                      </span>
+                      <span className="text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
+                    </div>
+                    <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
+                      {(filteredStats ? filteredStats.totalOutgoing / 1000 : 0).toLocaleString('id-ID', {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}{' '}
+                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                    </div>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">
+                      {filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi keluar
+                    </span>
+                  </button>
+
+                  <div className="px-5 py-4 flex flex-col justify-between gap-1 text-left">
+                    <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                      <span className="w-2 h-2 rounded-full bg-[var(--neu-accent)] shrink-0" />
+                      Net Flow
+                    </span>
+                    <div
+                      className={`text-[24px] sm:text-[26px] font-extrabold tabular-nums leading-tight mt-0.5 ${
+                        (filteredStats?.netMovement || 0) >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]'
+                      }`}
+                    >
+                      {(filteredStats?.netMovement || 0) >= 0 ? '+' : ''}
+                      {((filteredStats?.netMovement || 0) / 1000).toLocaleString('id-ID', {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}{' '}
+                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                    </div>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Selisih masuk &amp; keluar</span>
+                  </div>
+
+                  <div className="px-5 py-4 flex flex-col justify-between gap-1 text-left">
+                    <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                      <span className="w-2 h-2 rounded-full bg-[var(--neu-purple-bar)] shrink-0" />
+                      Total Transaksi
+                    </span>
+                    <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
+                      {(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}{' '}
+                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TRX</span>
+                    </div>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Total row data dari SAP</span>
+                  </div>
+                </div>
+
+                {/* Row C: Condensed 1-Line Pipa NC Strip */}
+                <div className="px-5 py-3 sm:px-6 border-t border-[var(--neu-divider)] bg-[var(--neu-row-hover)]/45 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
+                      PIPA NC
+                    </span>
+                    <span className="text-[var(--neu-text-muted)]">
+                      Grade C <strong className="text-[var(--neu-amber)] font-bold">{pipaNCStats.gradeC.toLocaleString('id-ID')}</strong>
+                    </span>
+                    <span className="text-[var(--neu-text-muted)]">
+                      Grade E <strong className="text-[var(--neu-red)] font-bold">{pipaNCStats.gradeE.toLocaleString('id-ID')}</strong>
+                    </span>
+                    <span className="text-[var(--neu-text-muted)]">
+                      Total <strong className="text-[var(--neu-text)] font-bold">{pipaNCStats.totalItem.toLocaleString('id-ID')} item</strong>
+                    </span>
+                    <span className="text-[var(--neu-text-muted)]">
+                      Qty <strong className="text-[var(--neu-text)] font-bold">{pipaNCStats.totalQty.toLocaleString('id-ID')} pc</strong>
+                    </span>
+                    <span className="text-[var(--neu-text-muted)]">
+                      Tonase{' '}
+                      <strong className="text-[var(--neu-green)] font-bold">
+                        {pipaNCStats.totalTonase.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
+                      </strong>
+                    </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => router.push('/pipa-nc')}
-                    className="text-[12px] font-bold text-[var(--neu-accent)] hover:underline cursor-pointer"
+                    className="text-[11.5px] font-bold text-[var(--neu-accent)] hover:underline cursor-pointer shrink-0"
                   >
-                    Buka Detail Pipa NC
+                    Buka Detail Pipa NC &rarr;
                   </button>
-                </div>
-
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  {[
-                    {
-                      label: 'GRADE C',
-                      value: pipaNCStats.gradeC.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: `${pipaNCStats.gradeC || 0} batch akhiran C`,
-                      dot: 'var(--neu-amber-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-amber)]',
-                    },
-                    {
-                      label: 'GRADE E',
-                      value: pipaNCStats.gradeE.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: `${pipaNCStats.gradeE || 0} batch akhiran E`,
-                      dot: 'var(--neu-red-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-red)]',
-                    },
-                    {
-                      label: 'TOTAL ITEM',
-                      value: pipaNCStats.totalItem.toLocaleString('id-ID'),
-                      unit: 'ITEM',
-                      desc: 'Total pipa terdaftar',
-                      dot: 'var(--neu-accent)',
-                      icon: Box,
-                      color: 'text-[var(--neu-accent)]',
-                    },
-                    {
-                      label: 'TOTAL QTY',
-                      value: pipaNCStats.totalQty.toLocaleString('id-ID'),
-                      unit: 'PC',
-                      desc: 'Stok BOM terhitung',
-                      dot: 'var(--neu-purple-bar)',
-                      icon: Package,
-                      color: 'text-[var(--neu-purple)]',
-                    },
-                    {
-                      label: 'TOTAL TONASE',
-                      value: pipaNCStats.totalTonase.toLocaleString('id-ID', {
-                        minimumFractionDigits: 1,
-                        maximumFractionDigits: 1,
-                      }),
-                      unit: 'TON',
-                      desc: 'Stok EOM aktif',
-                      dot: 'var(--neu-green-bar)',
-                      icon: TrendingUp,
-                      color: 'text-[var(--neu-green)]',
-                      span: 'col-span-2 md:col-span-1',
-                      descCls: 'text-[var(--neu-green)] font-semibold',
-                    },
-                  ].map((c) => (
-                    <button
-                      type="button"
-                      key={c.label}
-                      onClick={() => router.push('/pipa-nc')}
-                      className={`p-4 rounded-2xl neu-card neu-card-interactive active:shadow-[var(--neu-shadow-inset-sm)] cursor-pointer text-left ${c.span || ''}`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                          {c.label}
-                        </span>
-                        <span className={`w-7 h-7 rounded-xl neu-icon-inset flex items-center justify-center ${c.color}`}>
-                          <c.icon size={12} strokeWidth={2.4} />
-                        </span>
-                      </div>
-                      <div className="text-[24px] font-extrabold text-[var(--neu-text)] mt-2.5 tabular-nums leading-none">
-                        {c.value}{' '}
-                        <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">{c.unit}</span>
-                      </div>
-                      <p className={`text-[11px] mt-2.5 truncate flex items-center gap-1.5 ${c.descCls || 'text-[var(--neu-text-muted)]'}`}>
-                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: c.dot }} />
-                        {c.desc}
-                      </p>
-                    </button>
-                  ))}
                 </div>
               </section>
 
-              {/* ─── Daily Movement & Trend Section ─── */}
+              {/* ─── Block 2: Daily Movement & SAP Movement Summary ─── */}
               <section aria-label="Analisis Pergerakan Material">
                 <MovementChart
-                  data={chartMovements}
+                  data={statusMovements}
                   useAllData={true}
                   selectedGudang={selectedGudang}
                   startDate={startDate}
@@ -1436,34 +1196,30 @@ export default function Home() {
                 />
               </section>
 
-              {/* ─── Fast vs Slow Stock Classification ─── */}
-              <section aria-label="Distribusi Stok & Transaksi per Klasifikasi">
-                <StockClassificationSection
-                  stocks={filteredStocks}
-                  stockSummary={adjustedStockSummary}
-                  movements={statusMovements}
-                />
-              </section>
-
-              {/* ─── Work Center & Transaction Table ─── */}
-              <section aria-label="Work Center & Analitik Transaksi">
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                  <div className="lg:col-span-7 flex flex-col">
-                    <WorkCenterBreakdown data={chartMovements} />
-                  </div>
-                  <div className="lg:col-span-5 flex flex-col">
-                    <MovementTable data={statusMovements} />
-                  </div>
+              {/* ─── Block 3 & 4: Stock Classification & Work Center Breakdown ─── */}
+              <section
+                aria-label="Klasifikasi Stok & Work Center"
+                className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch"
+              >
+                <div className="lg:col-span-6 flex flex-col">
+                  <StockClassificationSection
+                    stocks={filteredStocks}
+                    stockSummary={adjustedStockSummary}
+                    movements={statusMovements}
+                  />
+                </div>
+                <div className="lg:col-span-6 flex flex-col">
+                  <WorkCenterBreakdown data={chartMovements} />
                 </div>
               </section>
 
-              {/* ─── Neumorphic Footer ─── */}
-              <footer className="neu-card-sm px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between text-xs text-[var(--neu-text-muted)] gap-3 mt-1">
+              {/* ─── Minimal Footer ─── */}
+              <footer className="pt-2 px-1 flex flex-col sm:flex-row items-center justify-between text-[11px] text-[var(--neu-text-muted)] gap-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)]" />
-                  <span className="font-mono text-[11px]">Created By Ricky</span>
+                  <span className="font-mono">Created By Ricky</span>
                 </div>
-                <div className="flex items-center">
+                <div>
                   <span>&copy; 2026 PT Steel Pipe Industry of Indonesia Tbk (SPINDO)</span>
                 </div>
               </footer>
@@ -1551,22 +1307,6 @@ export default function Home() {
           </div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-function SectionTitle({ children, subtitle }: { children: React.ReactNode; subtitle?: string }) {
-  return (
-    <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between mb-3 px-0.5 gap-1">
-      <div className="flex items-center gap-2.5">
-        <div className="w-2.5 h-2.5 rounded-full neu-inset-sm flex items-center justify-center">
-          <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
-        </div>
-        <h2 className="font-mono text-[11px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-          {children}
-        </h2>
-      </div>
-      {subtitle && <p className="text-xs text-[var(--neu-text-muted)]">{subtitle}</p>}
     </div>
   );
 }

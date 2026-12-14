@@ -287,3 +287,21 @@ export function calculateRepairPackingMetrics(items: RepairPackingItem[]): {
     dailyTrend,
   };
 }
+
+export type RepairUnitMode = 'TON' | 'PCS';
+
+/** Formats a TON/PCS quantity consistently using Indonesian locale formatting. */
+export function formatRepairQty(
+  ton: number,
+  pcs: number,
+  unitMode: RepairUnitMode,
+  tonDecimals = 1
+): string {
+  if (unitMode === 'PCS') {
+    return Math.round(pcs).toLocaleString('id-ID');
+  }
+  return ton.toLocaleString('id-ID', {
+    minimumFractionDigits: tonDecimals,
+    maximumFractionDigits: tonDecimals,
+  });
+}

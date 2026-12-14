@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useCallback, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import spindoLogo from "@/app/icon.png";
@@ -12,11 +12,12 @@ import {
   LogOut,
   ChevronRight,
   ChevronLeft,
-  Users,
   ShieldCheck,
   ClipboardList,
   ClipboardCheck,
   Wrench,
+  Truck,
+  Award,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
@@ -30,21 +31,39 @@ interface MenuItem {
   moduleId?: string;
 }
 
-const baseMenuItems: MenuItem[] = [
-  { name: "Dashboard", href: "/", icon: LayoutDashboard, moduleId: "dashboard" },
-  { name: "Data Pipa NC", href: "/pipa-nc", icon: ClipboardList, moduleId: "pipa-nc" },
-  { name: "Repair & Packing", href: "/repair-packing", icon: Wrench, moduleId: "repair-packing" },
-  { name: "Audit SLoc", href: "/audit-sloc", icon: ClipboardCheck, moduleId: "audit-sloc" },
-  { name: "Upload Data", href: "/upload", icon: FileUp, moduleId: "upload" },
-];
+interface NavSection {
+  id: string;
+  label: string;
+  items: MenuItem[];
+}
 
-const adminMenuItems: MenuItem[] = [
-  { name: "Manajemen User", href: "/admin/users", icon: Users, moduleId: "admin-users" },
-  { name: "Konfigurasi Role", href: "/admin/roles", icon: ShieldCheck, moduleId: "admin-roles" },
-];
-
-const settingsMenuItems: MenuItem[] = [
-  { name: "Settings", href: "/settings", icon: Settings, moduleId: "settings" },
+const NAV_SECTIONS: NavSection[] = [
+  {
+    id: "operasional",
+    label: "Operasional",
+    items: [
+      { name: "Dashboard", href: "/", icon: LayoutDashboard, moduleId: "dashboard" },
+      { name: "Delivery Performance", href: "/delivery-performance", icon: Truck, moduleId: "delivery-performance" },
+      { name: "Repair & Packing", href: "/repair-packing", icon: Wrench, moduleId: "repair-packing" },
+      { name: "Data Pipa NC", href: "/pipa-nc", icon: ClipboardList, moduleId: "pipa-nc" },
+    ],
+  },
+  {
+    id: "audit-kinerja",
+    label: "Audit & Kinerja",
+    items: [
+      { name: "Audit SLoc", href: "/audit-sloc", icon: ClipboardCheck, moduleId: "audit-sloc" },
+      { name: "Penilaian KPI", href: "/kpi", icon: Award, moduleId: "kpi" },
+      { name: "Upload Data", href: "/upload", icon: FileUp, moduleId: "upload" },
+    ],
+  },
+  {
+    id: "sistem",
+    label: "Sistem",
+    items: [
+      { name: "Settings", href: "/settings", icon: Settings, moduleId: "settings" },
+    ],
+  },
 ];
 
 export default function Sidebar() {
@@ -54,45 +73,53 @@ export default function Sidebar() {
 
   const userRole = session?.user?.role?.toLowerCase() || "";
   const isAdmin = userRole === "admin";
-  const userPerms = session?.user?.permissions || [];
+  const rawPerms = session?.user?.permissions;
+  const userPerms = useMemo(() => rawPerms ?? [], [rawPerms]);
   const isRepairRole =
     userRole === "repair" ||
     userRole === "rep" ||
     userRole.includes("repair") ||
     (!userPerms.includes("dashboard") && userPerms.includes("repair-packing"));
 
-  const canAccess = (item: MenuItem) => {
-    if (isAdmin) return true;
-    if (!item.moduleId) return true;
-    return userPerms.includes(item.moduleId);
-  };
+  const canAccess = useCallback(
+    (item: MenuItem) => {
+      if (isAdmin) return true;
+      if (!item.moduleId) return true;
+      return userPerms.includes(item.moduleId);
+    },
+    [isAdmin, userPerms]
+  );
 
-  const visibleBaseMenuItems = useMemo(() => {
+  const visibleSections = useMemo(() => {
     if (!session) return [];
-    let items = baseMenuItems.filter(canAccess);
-    if (isRepairRole) {
-      items = items.map((it) => {
-        if (it.moduleId === "repair-packing") {
-          return { ...it, name: "Dashboard Repair" };
-        }
-        return it;
-      });
-      return [...items].sort((a, b) => {
-        if (a.moduleId === "repair-packing") return -1;
-        if (b.moduleId === "repair-packing") return 1;
-        return 0;
-      });
-    }
-    return items;
-  }, [session, isAdmin, userPerms, isRepairRole]);
+    return NAV_SECTIONS.map((section) => {
+      let items = section.items.filter(canAccess);
+      if (isRepairRole && section.id === "operasional") {
+        items = items
+          .map((it) =>
+            it.moduleId === "repair-packing" ? { ...it, name: "Dashboard Repair" } : it
+          )
+          .sort((a, b) => {
+            if (a.moduleId === "repair-packing") return -1;
+            if (b.moduleId === "repair-packing") return 1;
+            return 0;
+          });
+      }
+      return { ...section, items };
+    }).filter((section) => section.items.length > 0);
+  }, [session, canAccess, isRepairRole]);
 
   if (!session) return null;
 
-  const visibleAdminMenuItems = adminMenuItems.filter(canAccess);
-  const visibleSettingsMenuItems = settingsMenuItems.filter(canAccess);
-
   const renderMenuItem = (item: MenuItem) => {
-    const isActive = pathname === item.href;
+    const isActive =
+      pathname === item.href ||
+      (item.href !== "/" && pathname.startsWith(`${item.href}/`)) ||
+      (item.href === "/settings" &&
+        (pathname === "/admin/users" ||
+          pathname.startsWith("/admin/users/") ||
+          pathname === "/admin/roles" ||
+          pathname.startsWith("/admin/roles/")));
     return (
       <Link
         key={item.href}
@@ -101,7 +128,7 @@ export default function Sidebar() {
         title={!isOpen ? item.name : undefined}
         className={cn(
           "group relative flex items-center rounded-xl transition-neu select-none",
-          isOpen ? "px-3 py-2.5 gap-3" : "justify-center py-2.5 px-1.5",
+          isOpen ? "px-2.5 py-2 gap-2.5" : "justify-center py-2 px-1.5",
           isActive
             ? "neu-inset-sm text-[var(--neu-accent)] font-bold"
             : "text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)] hover:bg-[var(--neu-surface)]/70 hover:shadow-[var(--neu-shadow-xs)]"
@@ -109,13 +136,13 @@ export default function Sidebar() {
       >
         <div
           className={cn(
-            "w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-neu",
+            "w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-neu",
             isActive
               ? "bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)] border border-[var(--neu-border)]"
               : "text-[var(--neu-text-muted)] group-hover:text-[var(--neu-accent)]"
           )}
         >
-          <item.icon size={16} strokeWidth={isActive ? 2.4 : 2} />
+          <item.icon size={15} strokeWidth={isActive ? 2.4 : 2} />
         </div>
 
         {isOpen && (
@@ -124,7 +151,7 @@ export default function Sidebar() {
               {item.name}
             </span>
             {isActive && (
-              <span className="w-2 h-2 rounded-full bg-[var(--neu-accent)] shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)] shrink-0" />
             )}
           </>
         )}
@@ -183,39 +210,26 @@ export default function Sidebar() {
         </Link>
 
         {/* ─── Navigation ─── */}
-        <nav className="flex-1 space-y-1.5 px-3 py-4 overflow-x-hidden overflow-y-auto">
-          {visibleBaseMenuItems.length > 0 && (
-            <>
-              <div className={cn("px-2 pt-1 pb-1.5", isOpen ? "block" : "sr-only")}>
-                <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                  Operasional
+        <nav className="flex-1 px-2.5 py-3 overflow-x-hidden overflow-y-auto space-y-3">
+          {visibleSections.map((section, idx) => (
+            <div
+              key={section.id}
+              className={cn(
+                "space-y-0.5",
+                idx > 0 && isOpen && "pt-2.5 border-t border-[var(--neu-divider)]/70"
+              )}
+            >
+              {idx > 0 && !isOpen && (
+                <div className="w-6 mx-auto my-2 border-t border-[var(--neu-divider)]" />
+              )}
+              <div className={cn("px-2 pb-1", isOpen ? "block" : "sr-only")}>
+                <span className="font-mono text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-[0.08em]">
+                  {section.label}
                 </span>
               </div>
-              {visibleBaseMenuItems.map(renderMenuItem)}
-            </>
-          )}
-
-          {visibleAdminMenuItems.length > 0 && (
-            <>
-              <div className={cn("px-2 pt-5 pb-1.5", isOpen ? "block" : "sr-only")}>
-                <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                  Administrasi
-                </span>
-              </div>
-              {visibleAdminMenuItems.map(renderMenuItem)}
-            </>
-          )}
-
-          {visibleSettingsMenuItems.length > 0 && (
-            <>
-              <div className={cn("px-2 pt-5 pb-1.5", isOpen ? "block" : "sr-only")}>
-                <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                  Sistem
-                </span>
-              </div>
-              {visibleSettingsMenuItems.map(renderMenuItem)}
-            </>
-          )}
+              {section.items.map(renderMenuItem)}
+            </div>
+          ))}
         </nav>
 
         {/* ─── User Profile Dock ─── */}

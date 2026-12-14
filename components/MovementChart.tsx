@@ -156,16 +156,84 @@ export const MovementChart: React.FC<MovementChartProps> = ({
     return fullDailyData.slice(-7);
   }, [fullDailyData]);
 
-  const typeData = React.useMemo(() => {
-    const map = new Map<string, { name: string; value: number; color: string; group: string }>();
+  const typeSummary = React.useMemo(() => {
+    const labelFor = (moveType: string, group: string, fallback: string) => {
+      if (moveType === '101') return 'GR Produksi';
+      if (moveType === '261') return 'GI Pemakaian';
+      if (moveType === '311' && group !== 'Masuk') return 'Transfer Sloc';
+      if (moveType === '311' && group === 'Masuk') return 'Transfer Masuk';
+      if (moveType === '601') return 'Delivery Note';
+      if (moveType === '262') return 'Return Produksi';
+      return fallback || (group === 'Masuk' ? 'Penerimaan' : 'Pengeluaran');
+    };
+
+    const map = new Map<
+      string,
+      {
+        key: string;
+        moveType: string;
+        group: string;
+        description: string;
+        absTon: number;
+        signedTon: number;
+        txCount: number;
+        isOthers?: boolean;
+      }
+    >();
+
     data.forEach(item => {
       const key = `${item.moveType}-${item.group}`;
       if (!map.has(key)) {
-        map.set(key, { name: item.moveType, value: 0, color: item.color, group: item.group });
+        map.set(key, {
+          key,
+          moveType: item.moveType,
+          group: item.group,
+          description: labelFor(item.moveType, item.group, item.description),
+          absTon: 0,
+          signedTon: 0,
+          txCount: 0,
+        });
       }
-      map.get(key)!.value += Math.abs(item.quantity) / 1000;
+      const entry = map.get(key)!;
+      entry.absTon += Math.abs(item.quantity) / 1000;
+      entry.signedTon += item.quantity / 1000;
+      entry.txCount += item.totalCount ?? (((item.fastCount || 0) + (item.slowCount || 0)) || 1);
     });
-    return Array.from(map.values()).sort((a, b) => b.value - a.value);
+
+    const sorted = Array.from(map.values()).sort((a, b) => b.absTon - a.absTon);
+    const totalAbs = sorted.reduce((s, d) => s + d.absTon, 0);
+    const totalTx = sorted.reduce((s, d) => s + d.txCount, 0);
+    const cumulativeNet = sorted.reduce((s, d) => s + d.signedTon, 0);
+    const masukAbs = sorted.filter(d => d.group === 'Masuk').reduce((s, d) => s + d.absTon, 0);
+    const masukPct = totalAbs > 0 ? Math.round((masukAbs / totalAbs) * 100) : 0;
+
+    let displayRows = sorted;
+    if (sorted.length > 6) {
+      const top = sorted.slice(0, 6);
+      const rest = sorted.slice(6);
+      displayRows = [
+        ...top,
+        {
+          key: 'others',
+          moveType: '•••',
+          group: 'Mixed',
+          description: `Lainnya (${rest.length} tipe)`,
+          absTon: rest.reduce((s, r) => s + r.absTon, 0),
+          signedTon: rest.reduce((s, r) => s + r.signedTon, 0),
+          txCount: rest.reduce((s, r) => s + r.txCount, 0),
+          isOthers: true,
+        },
+      ];
+    }
+
+    return {
+      allCount: sorted.length,
+      displayRows,
+      totalAbs,
+      totalTx,
+      cumulativeNet,
+      masukPct,
+    };
   }, [data]);
 
   const totals = React.useMemo(() => {
@@ -247,26 +315,26 @@ export const MovementChart: React.FC<MovementChartProps> = ({
   }, [fullDailyData]);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
       {/* ─── Daily Trend Chart (lg:col-span-7) ─── */}
       <motion.article
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25, ease: easeOut }}
-        className="lg:col-span-7 neu-card p-5 sm:p-6 flex flex-col justify-between"
+        className="lg:col-span-7 neu-card p-5 flex flex-col justify-between"
       >
         <div>
-          {/* Header & Legend */}
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-4 border-b border-[var(--neu-divider)]">
+          {/* Header & Inline Legend */}
+          <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
             <div>
               <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
                 Tren Pergerakan Harian
               </h2>
               <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-                Perbandingan Inbound &amp; Outbound (TON), 7 Hari Terakhir
+                Inbound vs Outbound (TON) · {calcRangeStr || '7 Hari Terakhir'}
               </p>
             </div>
-            <div className="neu-inset-sm px-3 py-1.5 rounded-full flex items-center gap-3.5 text-[11.5px] font-semibold text-[var(--neu-text-secondary)] self-start">
+            <div className="flex items-center gap-3.5 text-[11.5px] font-semibold text-[var(--neu-text-secondary)]">
               <span className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors.inBar }} /> Masuk
               </span>
@@ -279,40 +347,27 @@ export const MovementChart: React.FC<MovementChartProps> = ({
             </div>
           </div>
 
-          {/* Recessed Digital Meter Readouts */}
-          <div className="grid grid-cols-3 gap-3 my-4">
-            <div className="neu-inset-sm px-3.5 py-2.5 rounded-2xl flex flex-col">
-              <span className="font-mono text-[10px] text-[var(--neu-green)] font-semibold uppercase tracking-wider">
-                Total Masuk
-              </span>
-              <span className="text-[15px] sm:text-[16px] font-extrabold text-[var(--neu-text)] tabular-nums mt-0.5">
-                +{totals.totalMasuk.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{' '}
-                <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">TON</span>
-              </span>
-            </div>
-            <div className="neu-inset-sm px-3.5 py-2.5 rounded-2xl flex flex-col">
-              <span className="font-mono text-[10px] text-[var(--neu-red)] font-semibold uppercase tracking-wider">
-                Total Keluar
-              </span>
-              <span className="text-[15px] sm:text-[16px] font-extrabold text-[var(--neu-text)] tabular-nums mt-0.5">
-                -{totals.totalKeluar.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{' '}
-                <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">TON</span>
-              </span>
-            </div>
-            <div className="neu-inset-sm px-3.5 py-2.5 rounded-2xl flex flex-col">
-              <span className="font-mono text-[10px] text-[var(--neu-accent)] font-semibold uppercase tracking-wider">
-                Net Movement
-              </span>
-              <span className="text-[15px] sm:text-[16px] font-extrabold text-[var(--neu-accent)] tabular-nums mt-0.5">
-                {totals.net >= 0 ? '+' : ''}
-                {totals.net.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}{' '}
-                <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">TON</span>
-              </span>
-            </div>
+          {/* Slim 1-Line Period Totals Summary */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs tabular-nums">
+            <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+              Total 7H:
+            </span>
+            <span className="font-bold text-[var(--neu-green)]">
+              +{totals.totalMasuk.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
+            </span>
+            <span className="text-[var(--neu-text-muted)]">&middot;</span>
+            <span className="font-bold text-[var(--neu-red)]">
+              -{totals.totalKeluar.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
+            </span>
+            <span className="text-[var(--neu-text-muted)]">&middot;</span>
+            <span className={`font-bold ${totals.net >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]'}`}>
+              Net {totals.net >= 0 ? '+' : ''}
+              {totals.net.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
+            </span>
           </div>
 
           {/* Composed Chart */}
-          <div className="relative w-full h-56 pt-1">
+          <div className="relative w-full h-60 pt-2">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={chartDailyData} margin={{ top: 8, right: 10, left: -14, bottom: 4 }} barGap={5}>
                 <CartesianGrid vertical={false} stroke={colors.grid} />
@@ -320,7 +375,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   dataKey="date"
                   axisLine={{ stroke: colors.axis }}
                   tickLine={false}
-                  tick={{ fontSize: 11, fill: colors.tick, fontWeight: 600 }}
+                  tick={{ fontSize: 11, fill: chartDailyData.length ? colors.tick : colors.tick, fontWeight: 600 }}
                   tickFormatter={str => str.split('-').slice(1).reverse().join('/')}
                 />
                 <YAxis
@@ -336,6 +391,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   radius={[5, 5, 0, 0]}
                   name="Masuk"
                   barSize={condensed ? 15 : 20}
+                  isAnimationActive={false}
                 />
                 <Bar
                   dataKey="keluar"
@@ -343,8 +399,16 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   radius={[5, 5, 0, 0]}
                   name="Keluar"
                   barSize={condensed ? 15 : 20}
+                  isAnimationActive={false}
                 />
-                <Area type="monotone" dataKey="net" fill={colors.netLine} fillOpacity={0.09} stroke="none" />
+                <Area
+                  type="monotone"
+                  dataKey="net"
+                  fill={colors.netLine}
+                  fillOpacity={0.09}
+                  stroke="none"
+                  isAnimationActive={false}
+                />
                 <Line
                   type="monotone"
                   dataKey="net"
@@ -353,143 +417,151 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   dot={{ r: 3.5, fill: colors.dotFill, strokeWidth: 2.4, stroke: colors.netLine }}
                   activeDot={{ r: 5.5, fill: colors.netLine, strokeWidth: 2, stroke: colors.dotFill }}
                   name="Net"
+                  isAnimationActive={false}
                 />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
-
-        {/* Footer */}
-        <div className="mt-3 pt-3 border-t border-[var(--neu-divider)] flex items-center justify-between text-[11px] text-[var(--neu-text-muted)]">
-          <span>Rentang kalkulasi</span>
-          <span className="font-mono font-semibold text-[var(--neu-text-secondary)]">
-            {calcRangeStr || '7 Hari Terakhir'}
-          </span>
-        </div>
       </motion.article>
 
-      {/* ─── Volume by Movement Type (lg:col-span-5) ─── */}
+      {/* ─── Merged SAP Movement Summary Panel (lg:col-span-5) ─── */}
       <motion.article
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.06, duration: 0.25, ease: easeOut }}
-        className="lg:col-span-5 neu-card p-5 sm:p-6 flex flex-col justify-between"
+        className="lg:col-span-5 neu-card p-5 flex flex-col justify-between"
+        data-purpose="sap-analytics-card"
       >
         <div>
           {/* Header */}
-          <div className="flex items-start justify-between gap-2 pb-4 border-b border-[var(--neu-divider)]">
+          <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
             <div>
               <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
-                Volume per Tipe Pergerakan
+                Ringkasan Pergerakan (SAP)
               </h2>
               <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-                Rasio Distribusi SAP Mvt Code
+                Top tipe mutasi SAP berdasarkan tonase
               </p>
             </div>
-            {(() => {
-              const total = typeData.reduce((s, d) => s + d.value, 0);
-              if (total === 0) return null;
-              const masukPct = Math.round(
-                (typeData.filter(d => d.group === 'Masuk').reduce((s, d) => s + d.value, 0) / total) * 100
-              );
-              return (
-                <span className="neu-chip shrink-0">
-                  {masukPct}% IN / {100 - masukPct}% OUT
-                </span>
-              );
-            })()}
-          </div>
-
-          {/* Tactile Recessed Channel Meter Bars */}
-          <div className="space-y-4 mt-4">
-            {(() => {
-              const totalAll = typeData.reduce((s, d) => s + d.value, 0);
-              const maxVal = typeData.reduce((max, x) => Math.max(max, x.value), 0);
-              return typeData.slice(0, 6).map((d, i) => {
-                const isMasuk = d.group === 'Masuk';
-                const barPct = maxVal > 0 ? Math.round((d.value / maxVal) * 100) : 0;
-                const sharePct = totalAll > 0 ? (d.value / totalAll) * 100 : 0;
-
-                const getSeriesHex = () => {
-                  if (d.name === '101') return colors.inBar;
-                  if (d.name === '261') return colors.outBar;
-                  if (d.name === '311' && !isMasuk) return isDark ? '#a78bfa' : '#7c3aed';
-                  if (d.name === '601') return isDark ? '#fbbf24' : '#f59e0b';
-                  if (d.name === '311' && isMasuk) return colors.netLine;
-                  if (d.name === '262') return '#0ea5e9';
-                  return isMasuk ? colors.inBar : colors.outBar;
-                };
-                const hex = getSeriesHex();
-
-                return (
-                  <motion.div
-                    key={`${d.name}-${d.group}`}
-                    initial={{ opacity: 0, x: -6 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.03, duration: 0.25, ease: easeOut }}
-                    className="space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between text-[12px]">
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: hex }} />
-                        <span className="font-mono font-bold text-[var(--neu-text)]">{d.name}</span>
-                        <span
-                          className={`font-mono px-1.5 py-0.5 rounded-md text-[9.5px] font-bold ${
-                            isMasuk
-                              ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]'
-                              : 'bg-[var(--neu-red-soft)] text-[var(--neu-red)]'
-                          }`}
-                        >
-                          {isMasuk ? 'IN' : 'OUT'}
-                        </span>
-                        <span className="text-[var(--neu-text-secondary)] font-medium truncate">
-                          {d.name === '101'
-                            ? 'GR Produksi'
-                            : d.name === '261'
-                            ? 'GI Pemakaian'
-                            : d.name === '311' && !isMasuk
-                            ? 'Transfer Sloc'
-                            : d.name === '601'
-                            ? 'Delivery Note'
-                            : d.name === '311' && isMasuk
-                            ? 'Transfer Masuk'
-                            : d.name === '262'
-                            ? 'Return Produksi'
-                            : isMasuk
-                            ? 'Penerimaan'
-                            : 'Pengeluaran'}
-                        </span>
-                      </span>
-                      <span className="font-mono font-bold text-[var(--neu-text)] tabular-nums shrink-0 ml-2">
-                        {sharePct.toFixed(1)}%
-                      </span>
-                    </div>
-                    <div className="w-full h-3 rounded-full neu-inset-sm p-0.5 overflow-hidden">
-                      <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${barPct}%` }}
-                        transition={{ delay: i * 0.04, duration: 0.5, ease: easeOut }}
-                        className="h-full rounded-full"
-                        style={{ backgroundColor: hex }}
-                      />
-                    </div>
-                  </motion.div>
-                );
-              });
-            })()}
-            {typeData.length === 0 && (
-              <p className="text-xs text-[var(--neu-text-muted)] text-center py-8">
-                Tidak ada data pergerakan untuk filter ini.
-              </p>
+            {typeSummary.totalAbs > 0 && (
+              <span className="neu-chip shrink-0">
+                {typeSummary.masukPct}% IN / {100 - typeSummary.masukPct}% OUT
+              </span>
             )}
           </div>
+
+          {/* Flat Divided SAP MvT Rows */}
+          {typeSummary.displayRows.length === 0 ? (
+            <p className="text-xs text-[var(--neu-text-muted)] text-center py-10">
+              Tidak ada data pergerakan untuk filter ini.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--neu-divider)] mt-1">
+              {typeSummary.displayRows.map((row) => {
+                const isMasuk = row.isOthers ? row.signedTon >= 0 : row.group === 'Masuk';
+                const maxBarAbs = typeSummary.displayRows[0]?.absTon || 1;
+                const barPct = maxBarAbs > 0 ? Math.min(100, Math.round((row.absTon / maxBarAbs) * 100)) : 0;
+                const sharePct = typeSummary.totalAbs > 0 ? (row.absTon / typeSummary.totalAbs) * 100 : 0;
+
+                const hex = row.isOthers
+                  ? '#94a3b8'
+                  : row.moveType === '101'
+                  ? colors.inBar
+                  : row.moveType === '261'
+                  ? colors.outBar
+                  : row.moveType === '311' && row.group !== 'Masuk'
+                  ? isDark
+                    ? '#a78bfa'
+                    : '#7c3aed'
+                  : row.moveType === '601'
+                  ? isDark
+                    ? '#fbbf24'
+                    : '#f59e0b'
+                  : row.moveType === '311' && row.group === 'Masuk'
+                  ? colors.netLine
+                  : row.moveType === '262'
+                  ? '#0ea5e9'
+                  : isMasuk
+                  ? colors.inBar
+                  : colors.outBar;
+
+                const signedStr = `${row.signedTon >= 0 ? '+' : ''}${row.signedTon.toLocaleString('id-ID', {
+                  minimumFractionDigits: 1,
+                  maximumFractionDigits: 1,
+                })}`;
+
+                return (
+                  <div key={row.key} className="py-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-bold text-[10.5px] text-[var(--neu-text)] shrink-0">
+                          {row.moveType}
+                        </span>
+                        {!row.isOthers && (
+                          <span
+                            className={`font-mono px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0 ${
+                              row.group === 'Masuk'
+                                ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]'
+                                : 'bg-[var(--neu-red-soft)] text-[var(--neu-red)]'
+                            }`}
+                          >
+                            {row.group === 'Masuk' ? 'IN' : 'OUT'}
+                          </span>
+                        )}
+                        <span className="font-semibold text-[var(--neu-text)] truncate">{row.description}</span>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <span className="font-mono text-[10.5px] text-[var(--neu-text-muted)]">
+                          {row.txCount.toLocaleString('id-ID')} tx
+                        </span>
+                        <span
+                          className={`font-bold text-[12px] ${
+                            row.signedTon >= 0 ? 'text-[var(--neu-green)]' : 'text-[var(--neu-red)]'
+                          }`}
+                        >
+                          {signedStr}
+                        </span>
+                        <span className="font-mono text-[10.5px] text-[var(--neu-text-muted)] w-10 text-right">
+                          {sharePct.toFixed(1)}%
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="w-full h-1.5 rounded-full neu-inset-sm overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${barPct}%`, backgroundColor: hex }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[var(--neu-divider)] flex items-center justify-between text-[11px] text-[var(--neu-text-muted)]">
-          <span>Komposisi tipe transaksi terkonfirmasi</span>
-          <span className="font-mono font-semibold text-[var(--neu-text-secondary)]">
-            {Math.min(6, typeData.length)} Kategori Utama
+        {/* Compact 1-Line Footer */}
+        <div className="pt-3 mt-3 border-t border-[var(--neu-divider)] flex items-center justify-between text-xs">
+          <span className="text-[var(--neu-text-muted)] font-mono text-[11px]">
+            {typeSummary.allCount} tipe &middot; {typeSummary.totalTx.toLocaleString('id-ID')} tx
           </span>
+          <div className="flex items-baseline gap-1.5 tabular-nums">
+            <span className="text-[11px] text-[var(--neu-text-muted)]">Net Output:</span>
+            <span
+              className={`font-extrabold text-[13.5px] ${
+                typeSummary.cumulativeNet >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]'
+              }`}
+            >
+              {typeSummary.cumulativeNet >= 0 ? '+' : ''}
+              {typeSummary.cumulativeNet.toLocaleString('id-ID', {
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}{' '}
+              <span className="font-mono text-[10.5px] font-medium text-[var(--neu-text-muted)]">TON</span>
+            </span>
+          </div>
         </div>
       </motion.article>
     </div>

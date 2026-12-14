@@ -3,25 +3,21 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   FileSpreadsheet,
   Upload,
   Download,
   Search,
-  Filter,
   RefreshCw,
   Trash2,
   CheckCircle2,
   AlertTriangle,
-  XCircle,
-  FileText,
   ChevronDown,
-  Layers,
-  ArrowUpDown,
-  Building2,
-  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   X,
-  FileCheck,
   ClipboardCheck,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -32,6 +28,7 @@ import {
   SlocStatItem,
   OverallBreakdownData,
 } from '@/components/AuditSlocChart';
+import { cn } from '@/lib/utils';
 
 interface AuditItem {
   id: string;
@@ -70,6 +67,8 @@ interface AuditSession {
   createdAt: string;
 }
 
+const EASE = [0.23, 1, 0.32, 1] as const;
+
 function AuditSlocContent() {
   const { data: session, status } = useSession();
   const isAdmin = session?.user?.role === 'admin';
@@ -89,7 +88,7 @@ function AuditSlocContent() {
   const [limit, setLimit] = useState<number>(50);
   const [totalItems, setTotalItems] = useState<number>(0);
 
-  // Dates with audit sessions
+  // Dates with audit sessions (newest -> oldest)
   const availableDates = useMemo(() => {
     const set = new Set<string>();
     sessions.forEach(s => {
@@ -103,6 +102,17 @@ function AuditSlocContent() {
     if (!selectedDate) return [];
     return sessions.filter(s => s.dateStr === selectedDate);
   }, [sessions, selectedDate]);
+
+  // Filters & interactive chart drill-down
+  const [search, setSearch] = useState<string>('');
+  const [selectedSloc, setSelectedSloc] = useState<string>('');
+  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
+  const [selectedGudang, setSelectedGudang] = useState<number | null>(null);
+  const [slocStats, setSlocStats] = useState<SlocStatItem[]>([]);
+  const [overallBreakdown, setOverallBreakdown] = useState<OverallBreakdownData | null>(null);
+  const [showTable, setShowTable] = useState<boolean>(false);
+
+  const tableRef = useRef<HTMLDivElement>(null);
 
   // Change date and auto-select matching session
   const handleDateChange = useCallback(
@@ -124,46 +134,102 @@ function AuditSlocContent() {
     [sessions]
   );
 
-  // Filters
-  const [search, setSearch] = useState<string>('');
-  const [selectedSloc, setSelectedSloc] = useState<string>('');
-  const [selectedStatus, setSelectedStatus] = useState<string>('ALL');
-  const [selectedGudang, setSelectedGudang] = useState<number | null>(null);
-  const [slocStats, setSlocStats] = useState<SlocStatItem[]>([]);
-  const [overallBreakdown, setOverallBreakdown] = useState<OverallBreakdownData | null>(null);
-  const [showTable, setShowTable] = useState<boolean>(false);
+  // Step across available audit dates (-1 older, +1 newer)
+  const activeDateIdx = useMemo(
+    () => (selectedDate ? availableDates.indexOf(selectedDate) : -1),
+    [availableDates, selectedDate]
+  );
 
-  const tableRef = useRef<HTMLDivElement>(null);
+  const stepAuditDate = useCallback(
+    (direction: -1 | 1) => {
+      if (availableDates.length === 0) return;
+      if (activeDateIdx !== -1) {
+        const nextIdx = activeDateIdx - direction;
+        if (nextIdx >= 0 && nextIdx < availableDates.length) {
+          handleDateChange(availableDates[nextIdx]);
+        }
+        return;
+      }
+      // Selected date has no session: jump to nearest older or newer session date
+      if (direction === -1) {
+        const older = availableDates.find(d => d < selectedDate);
+        handleDateChange(older ?? availableDates[availableDates.length - 1]);
+      } else {
+        const newer = [...availableDates].reverse().find(d => d > selectedDate);
+        handleDateChange(newer ?? availableDates[0]);
+      }
+    },
+    [availableDates, activeDateIdx, selectedDate, handleDateChange]
+  );
 
-  const handleCloseTable = useCallback(() => {
-    setShowTable(false);
+  const canStepPrev =
+    availableDates.length > 0 &&
+    (activeDateIdx === -1
+      ? availableDates.some(d => d < selectedDate)
+      : activeDateIdx < availableDates.length - 1);
+
+  const canStepNext =
+    availableDates.length > 0 &&
+    (activeDateIdx === -1
+      ? availableDates.some(d => d > selectedDate)
+      : activeDateIdx > 0);
+
+  const scrollToTable = useCallback(() => {
+    setTimeout(() => {
+      tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 90);
+  }, []);
+
+  const handleClearFilters = useCallback(() => {
     setSelectedSloc('');
     setSelectedStatus('ALL');
     setSearch('');
     setPage(1);
   }, []);
 
-  const handleOpenTableWithSloc = useCallback((sloc: string) => {
-    setSelectedSloc(sloc);
-    setPage(1);
-    if (sloc) {
-      setShowTable(true);
-      setTimeout(() => {
-        tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
-    }
-  }, []);
+  const handleCloseTable = useCallback(() => {
+    setShowTable(false);
+    handleClearFilters();
+  }, [handleClearFilters]);
 
-  const handleOpenTableWithStatus = useCallback((st: string) => {
-    setSelectedStatus(st);
-    setPage(1);
-    if (st && st !== 'ALL') {
-      setShowTable(true);
-      setTimeout(() => {
-        tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 80);
-    }
-  }, []);
+  const handleOpenTableWithSloc = useCallback(
+    (sloc: string) => {
+      setSelectedSloc(sloc);
+      setPage(1);
+      if (sloc) {
+        setShowTable(true);
+        scrollToTable();
+      }
+    },
+    [scrollToTable]
+  );
+
+  const handleOpenTableWithStatus = useCallback(
+    (st: string) => {
+      setSelectedStatus(st);
+      setPage(1);
+      if (st && st !== 'ALL') {
+        setShowTable(true);
+        scrollToTable();
+      }
+    },
+    [scrollToTable]
+  );
+
+  const handleToggleKpiStatus = useCallback(
+    (st: 'MATCH' | 'DIFF') => {
+      setSelectedStatus(prev => {
+        const next = prev === st ? 'ALL' : st;
+        if (next !== 'ALL') {
+          setShowTable(true);
+          scrollToTable();
+        }
+        return next;
+      });
+      setPage(1);
+    },
+    [scrollToTable]
+  );
 
   // Upload Modal State
   const [isUploadOpen, setIsUploadOpen] = useState<boolean>(false);
@@ -172,6 +238,7 @@ function AuditSlocContent() {
   const [uploadDate, setUploadDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string>('');
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -211,9 +278,8 @@ function AuditSlocContent() {
 
       if (list.length > 0) {
         setSelectedDate(prevDate => {
-          const targetDate = prevDate && list.some(s => s.dateStr === prevDate)
-            ? prevDate
-            : list[0].dateStr;
+          const targetDate =
+            prevDate && list.some(s => s.dateStr === prevDate) ? prevDate : list[0].dateStr;
 
           const matching = list.filter(s => s.dateStr === targetDate);
           if (matching.length > 0) {
@@ -290,16 +356,28 @@ function AuditSlocContent() {
     }
   }, [selectedSessionId, fetchSessionItems]);
 
-  // Handle file drop / select
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+  // Handle file select / drop
+  const applySelectedFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
       setUploadFile(file);
+      setUploadError('');
       if (!uploadTitle) {
         const nameWithoutExt = file.name.replace(/\.[^/.]+$/, '');
         setUploadTitle(`Audit SLoc - ${nameWithoutExt}`);
       }
-    }
+    },
+    [uploadTitle]
+  );
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    applySelectedFile(e.target.files?.[0]);
+  };
+
+  const handleDropFile = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    applySelectedFile(e.dataTransfer.files?.[0]);
   };
 
   // Submit file upload
@@ -338,8 +416,8 @@ function AuditSlocContent() {
       }
       setSelectedSessionId(result.session.id);
       await fetchSessions();
-    } catch (err: any) {
-      setUploadError(err.message || 'Gagal memproses file audit');
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : 'Gagal memproses file audit');
     } finally {
       setIsSubmitting(false);
     }
@@ -414,12 +492,52 @@ function AuditSlocContent() {
     XLSX.writeFile(workbook, fileName);
   };
 
-  // Metrics
+  // Metrics & presentation derivations
   const accuracyPct = useMemo(() => {
     if (!currentSession || currentSession.totalItems === 0) return 0;
     return (currentSession.matchCount / currentSession.totalItems) * 100;
   }, [currentSession]);
 
+  const accuracyColorClass =
+    accuracyPct >= 95
+      ? 'text-[var(--neu-green)]'
+      : accuracyPct >= 85
+        ? 'text-[var(--neu-amber)]'
+        : 'text-[var(--neu-red)]';
+
+  const accuracyBarColor =
+    accuracyPct >= 95
+      ? 'var(--neu-green-bar)'
+      : accuracyPct >= 85
+        ? 'var(--neu-amber-bar)'
+        : 'var(--neu-red-bar)';
+
+  const scopeBadgeText = useMemo(() => {
+    if (selectedGudang) {
+      return GUDANG_LIST.find(g => g.gudangId === selectedGudang)?.name.toUpperCase() || `GD. ${selectedGudang}`;
+    }
+    if (currentSession?.gudangId) {
+      return `GD. ${currentSession.gudangId}`;
+    }
+    return 'SEMUA GUDANG';
+  }, [selectedGudang, currentSession]);
+
+  const statusLabel = useMemo(() => {
+    switch (selectedStatus) {
+      case 'MATCH':
+        return 'Match';
+      case 'DEFICIT':
+        return 'Mismatch (-)';
+      case 'SURPLUS':
+        return 'Mismatch (+)';
+      case 'DIFF':
+        return 'Mismatch';
+      default:
+        return '';
+    }
+  }, [selectedStatus]);
+
+  const hasActiveFilters = Boolean(selectedSloc || (selectedStatus && selectedStatus !== 'ALL') || search);
   const totalPages = Math.ceil(totalItems / limit) || 1;
 
   if (status === 'authenticated' && !hasAccess) {
@@ -427,72 +545,21 @@ function AuditSlocContent() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] selection:bg-slate-900 selection:text-white font-sans pb-16">
-      {/* ─── Top Bar & Page Header ─── */}
+    <div className="min-h-screen bg-[var(--neu-bg)] text-[var(--neu-text)] pb-14 transition-colors">
+      {/* ─── Streamlined Page Header ─── */}
       <PageHeader
         icon={ClipboardCheck}
-        iconBg="bg-blue-500/10 text-[#007AFF] border-blue-200/60 shadow-apple-xs"
         title="Audit SLoc"
+        subtitle="Rekonsiliasi stok fisik per storage location vs SAP"
       >
-        {/* Warehouse switcher (admin) */}
-        {session?.user?.role === 'admin' && (
-          <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-white/80 backdrop-blur-md border border-slate-200/80 hover:bg-white text-xs font-semibold text-slate-700 shadow-apple-xs transition-apple">
-            <Building2 size={13} className="text-slate-500 shrink-0" />
-            <select
-              value={selectedGudang ?? ''}
-              onChange={e => {
-                const val = e.target.value ? parseInt(e.target.value, 10) : null;
-                setSelectedGudang(val);
-                setPage(1);
-              }}
-              className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer max-w-[130px] truncate"
-            >
-              <option value="">Semua Gudang</option>
-              {GUDANG_LIST.map(g => (
-                <option key={g.gudangId} value={g.gudangId}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Date Filter */}
-        <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-white/80 backdrop-blur-md border border-slate-200/80 hover:bg-white text-xs font-semibold text-slate-700 shadow-apple-xs transition-apple">
-          <Calendar size={13} className="text-[#007AFF] shrink-0" />
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={e => handleDateChange(e.target.value)}
-            className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer"
-            title="Filter tanggal audit"
-          />
-        </div>
-
-        {/* Multiple Sessions on Same Date Switcher */}
-        {sessionsOnSelectedDate.length > 1 && (
-          <div className="flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-white/80 backdrop-blur-md border border-slate-200/80 hover:bg-white text-xs font-semibold text-slate-700 shadow-apple-xs transition-apple">
-            <select
-              value={selectedSessionId || ''}
-              onChange={e => {
-                setSelectedSessionId(e.target.value);
-                setPage(1);
-              }}
-              className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none cursor-pointer max-w-[140px] truncate"
-            >
-              {sessionsOnSelectedDate.map((s, idx) => (
-                <option key={s.id} value={s.id}>
-                  Sesi {idx + 1}: {s.title} ({s.totalItems})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Actions */}
         <button
-          onClick={() => setIsUploadOpen(true)}
-          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-bold bg-[#007AFF] hover:bg-[#0071E3] text-white shadow-[0_2px_8px_rgba(0,122,255,0.28)] hover:scale-[1.02] active:scale-[0.98] transition-apple cursor-pointer"
+          type="button"
+          onClick={() => {
+            if (selectedDate) setUploadDate(selectedDate);
+            setUploadError('');
+            setIsUploadOpen(true);
+          }}
+          className="neu-btn-primary h-8 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Upload size={13} strokeWidth={2.4} />
           <span className="hidden sm:inline">Upload</span>
@@ -501,20 +568,23 @@ function AuditSlocContent() {
         {isAdmin && (
           <>
             <button
+              type="button"
               onClick={handleExportExcel}
               disabled={items.length === 0}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-semibold bg-white/80 backdrop-blur-md hover:bg-white text-slate-700 border border-slate-200/80 shadow-apple-xs hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 transition-apple cursor-pointer"
+              className="neu-btn h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
               title="Export Excel"
             >
-              <Download size={13} strokeWidth={2.4} />
+              <Download size={13} strokeWidth={2.3} />
               <span className="hidden sm:inline">Export</span>
             </button>
 
             {currentSession && (
               <button
+                type="button"
                 onClick={handleDeleteSession}
-                className="h-8 w-8 rounded-xl bg-white/80 backdrop-blur-md border border-slate-200/80 hover:bg-rose-50 hover:border-rose-200 text-rose-600 hover:text-rose-700 flex items-center justify-center shadow-apple-xs hover:scale-[1.02] active:scale-[0.98] transition-apple cursor-pointer"
+                className="neu-btn h-8 w-8 rounded-xl inline-flex items-center justify-center text-[var(--neu-red)] cursor-pointer"
                 title="Hapus sesi audit"
+                aria-label="Hapus sesi audit"
               >
                 <Trash2 size={13} strokeWidth={2.2} />
               </button>
@@ -524,33 +594,313 @@ function AuditSlocContent() {
       </PageHeader>
 
       {/* ─── Main Content Container ─── */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {/* If no session exists or no session for selected date */}
+      <main className="max-w-[1600px] mx-auto px-3 sm:px-6 pt-5 space-y-5">
+        {/* ─── Unified Control & Executive KPI Panel ─── */}
+        {(sessions.length > 0 || selectedGudang !== null || !loading) && (
+          <section className="neu-card overflow-hidden">
+            {/* Row A: Scope, Metadata & Period/Session Switchers */}
+            <div className="px-4 sm:px-6 py-3.5 border-b border-[var(--neu-divider)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                <span className="neu-chip">{scopeBadgeText}</span>
+                {currentSession ? (
+                  <>
+                    <span className="font-mono text-[11px] font-semibold text-[var(--neu-text-secondary)]">
+                      Plant {currentSession.plant || '1105'} · {availableSlocs.length} SLoc ·{' '}
+                      {currentSession.totalItems.toLocaleString('id-ID')} item
+                    </span>
+                    {sessionsOnSelectedDate.length <= 1 && currentSession.title && (
+                      <span className="text-[11px] text-[var(--neu-text-muted)] truncate max-w-[260px]">
+                        · {currentSession.title}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="font-mono text-[11px] text-[var(--neu-text-muted)]">
+                    {selectedDate ? `STO ${selectedDate}` : 'Belum ada sesi terpilih'}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* Multiple Sessions Switcher (only when >1 session on selected date) */}
+                {sessionsOnSelectedDate.length > 1 && (
+                  <select
+                    value={selectedSessionId || ''}
+                    onChange={e => {
+                      setSelectedSessionId(e.target.value);
+                      setPage(1);
+                    }}
+                    aria-label="Pilih sesi audit"
+                    className="neu-input h-8 px-2.5 rounded-xl text-[11.5px] font-bold cursor-pointer max-w-[190px] truncate"
+                  >
+                    {sessionsOnSelectedDate.map((s, idx) => (
+                      <option key={s.id} value={s.id}>
+                        Sesi {idx + 1}: {s.title} ({s.totalItems})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* Audit Date Stepper (< [date] >) */}
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => stepAuditDate(-1)}
+                    disabled={!canStepPrev}
+                    title="Tanggal audit sebelumnya"
+                    aria-label="Tanggal audit sebelumnya"
+                    className="w-8 h-8 rounded-xl neu-btn flex items-center justify-center disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={e => handleDateChange(e.target.value)}
+                    aria-label="Filter tanggal audit"
+                    className="neu-input h-8 px-2.5 rounded-xl text-[11.5px] font-bold font-mono cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => stepAuditDate(1)}
+                    disabled={!canStepNext}
+                    title="Tanggal audit berikutnya"
+                    aria-label="Tanggal audit berikutnya"
+                    className="w-8 h-8 rounded-xl neu-btn flex items-center justify-center disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+
+                {/* Warehouse switcher (admin only) */}
+                {isAdmin && (
+                  <select
+                    value={selectedGudang ?? ''}
+                    onChange={e => {
+                      const val = e.target.value ? parseInt(e.target.value, 10) : null;
+                      setSelectedGudang(val);
+                      setPage(1);
+                    }}
+                    aria-label="Filter gudang"
+                    className="neu-input h-8 px-2.5 rounded-xl text-[11.5px] font-bold cursor-pointer max-w-[175px]"
+                  >
+                    <option value="">Semua Gudang</option>
+                    {GUDANG_LIST.map(g => (
+                      <option key={g.gudangId} value={g.gudangId}>
+                        {g.name} ({g.prefix})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+
+            {/* Row B: Unified 4-Column Divided KPI Strip */}
+            {currentSession && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--neu-divider)]">
+                {/* 1. Total Item Baris */}
+                <div className="px-5 py-4 flex flex-col justify-between gap-1">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
+                    Total Item Baris
+                  </span>
+                  <div className="text-[22px] sm:text-[24px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight">
+                    {currentSession.totalItems.toLocaleString('id-ID')}{' '}
+                    <span className="font-mono text-xs font-medium text-[var(--neu-text-muted)]">
+                      baris
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--neu-text-muted)]">
+                    Plant {currentSession.plant || '1105'} · {availableSlocs.length} SLoc terdata
+                  </p>
+                </div>
+
+                {/* 2. Total Fisik Audit */}
+                <div className="px-5 py-4 flex flex-col justify-between gap-1">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-green-bar)]" />
+                    Total Fisik Audit
+                  </span>
+                  <div className="text-[22px] sm:text-[24px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight">
+                    {currentSession.totalQtyAudit.toLocaleString('id-ID')}{' '}
+                    <span className="font-mono text-xs font-medium text-[var(--neu-text-muted)]">
+                      pcs
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--neu-text-muted)] tabular-nums">
+                    {(currentSession.totalKgAudit / 1000).toLocaleString('id-ID', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    ton ({currentSession.totalKgAudit.toLocaleString('id-ID')} kg)
+                  </p>
+                </div>
+
+                {/* 3. Selisih Net (Audit - SAP) — interactive drilldown to Mismatch */}
+                <button
+                  type="button"
+                  onClick={() => handleToggleKpiStatus('DIFF')}
+                  disabled={currentSession.diffCount === 0}
+                  className={cn(
+                    'px-5 py-4 flex flex-col justify-between gap-1 text-left transition-colors',
+                    currentSession.diffCount > 0 && 'hover:bg-[var(--neu-row-hover)] cursor-pointer',
+                    selectedStatus === 'DIFF' && 'bg-[var(--neu-accent-soft)]/50'
+                  )}
+                  title={
+                    currentSession.diffCount > 0
+                      ? 'Klik untuk filter baris selisih pada tabel'
+                      : 'Tidak ada selisih'
+                  }
+                >
+                  <div className="flex items-center justify-between w-full font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{
+                          backgroundColor:
+                            currentSession.totalDiffQty < 0
+                              ? 'var(--neu-red-bar)'
+                              : currentSession.totalDiffQty > 0
+                                ? 'var(--neu-amber-bar)'
+                                : 'var(--neu-green-bar)',
+                        }}
+                      />
+                      Selisih Net
+                    </span>
+                    <span>Audit - SAP</span>
+                  </div>
+                  <div
+                    className={cn(
+                      'text-[22px] sm:text-[24px] font-extrabold tabular-nums leading-tight',
+                      currentSession.totalDiffQty < 0
+                        ? 'text-[var(--neu-red)]'
+                        : currentSession.totalDiffQty > 0
+                          ? 'text-[var(--neu-amber)]'
+                          : 'text-[var(--neu-green)]'
+                    )}
+                  >
+                    {currentSession.totalDiffQty > 0 ? '+' : ''}
+                    {currentSession.totalDiffQty.toLocaleString('id-ID')}{' '}
+                    <span className="font-mono text-xs font-medium text-[var(--neu-text-muted)]">
+                      pcs
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--neu-text-muted)] tabular-nums">
+                    {currentSession.totalDiffKg === 0 ? (
+                      <span className="text-[var(--neu-green)] font-semibold">Sesuai SAP (0 kg)</span>
+                    ) : (
+                      <span>
+                        Selisih berat:{' '}
+                        <strong
+                          className={
+                            currentSession.totalDiffKg < 0
+                              ? 'text-[var(--neu-red)]'
+                              : 'text-[var(--neu-amber)]'
+                          }
+                        >
+                          {currentSession.totalDiffKg > 0 ? '+' : ''}
+                          {(currentSession.totalDiffKg / 1000).toLocaleString('id-ID', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          ton
+                        </strong>
+                      </span>
+                    )}
+                  </p>
+                </button>
+
+                {/* 4. Akurasi Kesesuaian — interactive match / mismatch quick filter */}
+                <div className="px-5 py-4 flex flex-col justify-between gap-1.5">
+                  <div className="flex items-center justify-between font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                    <span>Akurasi STO</span>
+                    <span>Target ≥95%</span>
+                  </div>
+                  <div className={cn('text-[22px] sm:text-[24px] font-extrabold tabular-nums leading-tight', accuracyColorClass)}>
+                    {accuracyPct.toFixed(1)}
+                    <span className="font-mono text-xs font-semibold ml-0.5">%</span>
+                  </div>
+                  <div className="w-full h-1.5 rounded-full neu-inset-sm overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, accuracyPct))}%`,
+                        backgroundColor: accuracyBarColor,
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-semibold pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleKpiStatus('MATCH')}
+                      className={cn(
+                        'cursor-pointer transition-opacity hover:opacity-80',
+                        selectedStatus === 'MATCH'
+                          ? 'text-[var(--neu-green)] underline underline-offset-2'
+                          : 'text-[var(--neu-green)]'
+                      )}
+                    >
+                      {currentSession.matchCount.toLocaleString('id-ID')} match
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleKpiStatus('DIFF')}
+                      className={cn(
+                        'cursor-pointer transition-opacity hover:opacity-80',
+                        currentSession.diffCount > 0
+                          ? selectedStatus === 'DIFF'
+                            ? 'text-[var(--neu-red)] underline underline-offset-2'
+                            : 'text-[var(--neu-red)]'
+                          : 'text-[var(--neu-text-muted)]'
+                      )}
+                    >
+                      {currentSession.diffCount.toLocaleString('id-ID')} mismatch
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ─── Loading Skeleton (initial load) ─── */}
+        {loading && !currentSession && (
+          <div className="space-y-5 animate-pulse">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-8 h-[370px] neu-card" />
+              <div className="lg:col-span-4 h-[370px] neu-card" />
+            </div>
+          </div>
+        )}
+
+        {/* ─── Empty State (no sessions or no session on date) ─── */}
         {!loading && !currentSession && (
-          <div className="glass-card rounded-[32px] p-12 text-center border border-white/80 shadow-apple-card space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#007AFF] to-[#0A84FF] text-white flex items-center justify-center mx-auto shadow-apple-glow-blue">
-              <FileSpreadsheet size={30} strokeWidth={2.2} />
+          <div className="neu-card p-10 sm:p-12 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center mx-auto">
+              <FileSpreadsheet size={26} strokeWidth={2} />
             </div>
             <div>
-              <h2 className="text-lg font-black text-slate-900 tracking-tight">
+              <h2 className="text-base sm:text-lg font-extrabold text-[var(--neu-text)] tracking-tight">
                 {selectedDate ? `Tidak Ada Data Audit pada ${selectedDate}` : 'Belum Ada Data Audit SLoc'}
               </h2>
-              <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 font-medium">
+              <p className="text-xs text-[var(--neu-text-muted)] max-w-md mx-auto mt-1 font-medium">
                 {sessions.length > 0
-                  ? 'Belum ada data audit fisik SLoc untuk tanggal yang dipilih. Pilih tanggal yang memiliki data atau upload data audit baru.'
-                  : 'Silakan upload file Excel laporan audit SAP atau tempelkan data dari tabel SAP untuk memulai analisis rekonsiliasi stok fisik.'}
+                  ? 'Belum ada data audit fisik SLoc untuk tanggal yang dipilih. Pilih tanggal yang tersedia atau upload file baru.'
+                  : 'Upload file Excel/CSV hasil export SAP untuk memulai analisis rekonsiliasi stok fisik per SLoc.'}
               </p>
             </div>
 
             {availableDates.length > 0 && (
-              <div className="flex items-center justify-center gap-2 flex-wrap text-xs pt-1">
-                <span className="text-slate-400 font-medium">Tanggal tersedia:</span>
-                {availableDates.map(d => (
+              <div className="flex items-center justify-center gap-1.5 flex-wrap text-xs pt-1">
+                <span className="text-[11px] font-mono text-[var(--neu-text-muted)] mr-1">
+                  Tanggal tersedia:
+                </span>
+                {availableDates.slice(0, 8).map(d => (
                   <button
                     key={d}
                     type="button"
                     onClick={() => handleDateChange(d)}
-                    className="px-2.5 py-1 rounded-lg bg-blue-50 text-[#007AFF] font-bold text-xs hover:bg-blue-100 transition-apple cursor-pointer"
+                    className="neu-btn px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold text-[var(--neu-accent)] cursor-pointer"
                   >
                     {d}
                   </button>
@@ -558,171 +908,83 @@ function AuditSlocContent() {
               </div>
             )}
 
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedDate) setUploadDate(selectedDate);
+                  setUploadError('');
+                  setIsUploadOpen(true);
+                }}
+                className="neu-btn-primary inline-flex items-center gap-2 h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                <Upload size={14} strokeWidth={2.4} />
+                <span>{selectedDate ? `Upload Audit ${selectedDate}` : 'Upload Data Sekarang'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ─── Interactive Cross-Filter Strip ─── */}
+        {currentSession && hasActiveFilters && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-mono uppercase tracking-wider text-[10px] font-bold text-[var(--neu-text-muted)]">
+              Filter aktif:
+            </span>
+
+            {selectedSloc && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedSloc('');
+                  setPage(1);
+                }}
+                className="neu-inset-sm px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 font-mono font-bold text-[var(--neu-accent)] cursor-pointer hover:opacity-80"
+              >
+                SLoc: {selectedSloc}
+                <X size={11} />
+              </button>
+            )}
+
+            {statusLabel && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedStatus('ALL');
+                  setPage(1);
+                }}
+                className="neu-inset-sm px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 font-semibold text-[var(--neu-text)] cursor-pointer hover:opacity-80"
+              >
+                Status: {statusLabel}
+                <X size={11} />
+              </button>
+            )}
+
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPage(1);
+                }}
+                className="neu-inset-sm px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 font-semibold text-[var(--neu-text)] cursor-pointer hover:opacity-80"
+              >
+                Cari: &ldquo;{search}&rdquo;
+                <X size={11} />
+              </button>
+            )}
+
             <button
-              onClick={() => {
-                if (selectedDate) setUploadDate(selectedDate);
-                setIsUploadOpen(true);
-              }}
-              className="inline-flex items-center gap-2 h-10 px-5 rounded-xl text-xs font-bold bg-[#007AFF] hover:bg-[#0071E3] text-white shadow-[0_2px_8px_rgba(0,122,255,0.28)] hover:scale-[1.02] active:scale-[0.98] transition-apple cursor-pointer"
+              type="button"
+              onClick={handleClearFilters}
+              className="text-[var(--neu-text-muted)] hover:text-[var(--neu-red)] font-semibold px-1.5 py-0.5 cursor-pointer transition-colors"
             >
-              <Upload size={14} strokeWidth={2.5} />
-              <span>{selectedDate ? `Upload Audit Tanggal ${selectedDate}` : 'Upload Data Sekarang'}</span>
+              Reset
             </button>
           </div>
         )}
 
-        {/* ─── KPI Summary Cards (Apple iOS Style) ─── */}
-        {currentSession && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Card 1: Total Lines */}
-            <div className="glass-card rounded-2xl p-4 sm:p-5 shadow-apple-card border border-white/80 flex flex-col justify-between hover:shadow-apple-hover transition-apple">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Total Item Baris
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-blue-50/80 text-[#007AFF] border border-blue-100/60 flex items-center justify-center shrink-0">
-                  <Layers size={16} strokeWidth={2.4} />
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <div className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-                  {currentSession.totalItems.toLocaleString('id-ID')}
-                </div>
-                <div className="text-xs text-slate-400 font-medium mt-1">
-                  Plant {currentSession.plant || '1105'} • {availableSlocs.length} SLoc terdata
-                </div>
-              </div>
-            </div>
-
-            {/* Card 2: Total Audit Physical */}
-            <div className="glass-card rounded-2xl p-4 sm:p-5 shadow-apple-card border border-white/80 flex flex-col justify-between hover:shadow-apple-hover transition-apple">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Total Fisik Audit
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-emerald-50/80 text-[#34C759] border border-emerald-100/60 flex items-center justify-center shrink-0">
-                  <CheckCircle2 size={16} strokeWidth={2.4} />
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <div className="flex items-baseline gap-1">
-                  <span className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-                    {currentSession.totalQtyAudit.toLocaleString('id-ID')}
-                  </span>
-                  <span className="text-xs font-semibold text-slate-400">pcs</span>
-                </div>
-                <div className="text-xs text-slate-500 font-medium mt-1">
-                  {(currentSession.totalKgAudit / 1000).toLocaleString('id-ID', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  ton ({currentSession.totalKgAudit.toLocaleString('id-ID')} kg)
-                </div>
-              </div>
-            </div>
-
-            {/* Card 3: Total Discrepancies */}
-            <div className="glass-card rounded-2xl p-4 sm:p-5 shadow-apple-card border border-white/80 flex flex-col justify-between hover:shadow-apple-hover transition-apple">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Selisih Net (Audit - SAP)
-                </span>
-                <div
-                  className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                    currentSession.totalDiffQty === 0
-                      ? 'bg-emerald-50/80 text-[#34C759] border-emerald-100/60'
-                      : currentSession.totalDiffQty > 0
-                        ? 'bg-amber-50/80 text-[#FF9500] border-amber-100/60'
-                        : 'bg-rose-50/80 text-[#FF3B30] border-rose-100/60'
-                  }`}
-                >
-                  {currentSession.totalDiffQty !== 0 ? (
-                    <AlertTriangle size={16} strokeWidth={2.4} />
-                  ) : (
-                    <CheckCircle2 size={16} strokeWidth={2.4} />
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <div className="flex items-baseline gap-1">
-                  <span
-                    className={`text-3xl font-bold tracking-tight tabular-nums ${
-                      currentSession.totalDiffQty < 0
-                        ? 'text-[#FF3B30]'
-                        : currentSession.totalDiffQty > 0
-                          ? 'text-[#FF9500]'
-                          : 'text-[#34C759]'
-                    }`}
-                  >
-                    {currentSession.totalDiffQty > 0 ? '+' : ''}
-                    {currentSession.totalDiffQty.toLocaleString('id-ID')}
-                  </span>
-                  <span className="text-xs font-semibold text-slate-400">pcs</span>
-                </div>
-                <div className="text-xs text-slate-500 font-medium mt-1">
-                  {currentSession.totalDiffKg === 0 ? (
-                    <span className="text-emerald-700 font-medium">Sesuai SAP (0 kg)</span>
-                  ) : (
-                    <span>
-                      Selisih berat:{' '}
-                      <span
-                        className={
-                          currentSession.totalDiffKg < 0
-                            ? 'text-rose-700 font-semibold'
-                            : 'text-amber-700 font-semibold'
-                        }
-                      >
-                        {currentSession.totalDiffKg > 0 ? '+' : ''}
-                        {(currentSession.totalDiffKg / 1000).toLocaleString('id-ID', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}{' '}
-                        ton
-                      </span>
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Card 4: Accuracy Rate */}
-            <div className="glass-card rounded-2xl p-4 sm:p-5 shadow-apple-card border border-white/80 flex flex-col justify-between hover:shadow-apple-hover transition-apple">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">
-                  Akurasi Kesesuaian
-                </span>
-                <div className="w-8 h-8 rounded-xl bg-purple-50/80 text-[#AF52DE] border border-purple-100/60 flex items-center justify-center shrink-0">
-                  <FileCheck size={16} strokeWidth={2.4} />
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <div className="text-3xl font-bold tracking-tight text-slate-900 tabular-nums">
-                  {accuracyPct.toFixed(1)}%
-                </div>
-                <div className="mt-2 space-y-1">
-                  <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
-                    <div
-                      className="h-full bg-[#34C759] transition-all duration-500 rounded-full"
-                      style={{ width: `${Math.min(100, Math.max(0, accuracyPct))}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
-                    <span className="text-emerald-700 font-medium">{currentSession.matchCount} match</span>
-                    <span className={currentSession.diffCount > 0 ? 'text-rose-600 font-medium' : 'text-slate-400'}>
-                      {currentSession.diffCount} mismatch
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ─── STO Analytics Charts (HASIL STO PER SLOC & HASIL STO ALL) ─── */}
+        {/* ─── STO Analytics Charts ─── */}
         {currentSession && slocStats.length > 0 && (
           <AuditSlocChart
             slocStats={slocStats}
@@ -732,14 +994,10 @@ function AuditSlocContent() {
                 matchCount: currentSession.matchCount,
                 deficitCount: 0,
                 surplusCount: 0,
-                accuracyPct: accuracyPct,
+                accuracyPct,
               }
             }
             gudangId={selectedGudang ?? currentSession.gudangId}
-            onSelectGudang={gId => {
-              setSelectedGudang(gId);
-              setPage(1);
-            }}
             selectedSloc={selectedSloc}
             onSelectSloc={sloc => {
               if (sloc) {
@@ -759,562 +1017,601 @@ function AuditSlocContent() {
               }
             }}
             gudangNameDisplay={
-              currentSession.gudangId
-                ? `Gd.${currentSession.gudangId}`
-                : undefined
+              currentSession.gudangId ? `Gd.${currentSession.gudangId}` : undefined
             }
           />
         )}
 
-        {/* ─── Table Section (Hidden by default, muncul saat klik diagram atau tombol buka) ─── */}
-        {currentSession && !showTable && (
-          <div className="glass-card rounded-2xl p-4 border border-white/80 shadow-apple-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-xs text-slate-600 font-medium">
-              <div className="w-8 h-8 rounded-xl bg-blue-50/80 text-[#007AFF] border border-blue-200/60 flex items-center justify-center shrink-0 shadow-apple-xs">
-                <Filter size={14} strokeWidth={2.4} />
-              </div>
-              <span>
-                Klik bar SLoc atau status pada grafik diagram di atas untuk memunculkan tabel rincian data.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowTable(true);
-                setTimeout(() => {
-                  tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 80);
-              }}
-              className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-bold text-slate-700 hover:text-slate-900 bg-white/80 backdrop-blur-md hover:bg-white border border-slate-200/80 shadow-apple-xs hover:scale-[1.02] active:scale-[0.98] transition-apple shrink-0 cursor-pointer"
-            >
-              <FileText size={13} className="text-slate-500" strokeWidth={2.4} />
-              <span>Buka Tabel Data Lengkap</span>
-              <ChevronDown size={14} strokeWidth={2.4} />
-            </button>
-          </div>
-        )}
-
-        {currentSession && showTable && (
-          <div ref={tableRef} className="space-y-4 pt-1 animate-in fade-in duration-200">
-            {/* Active Drill-Down Banner */}
-            <div className="glass-card rounded-2xl px-4 py-2.5 bg-blue-50/70 backdrop-blur-md border border-blue-200/70 shadow-apple-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 flex-wrap text-xs">
-                <span className="font-bold text-blue-900">Rincian Data Aktif:</span>
-                {selectedSloc ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold bg-white text-[#007AFF] border border-blue-200 font-mono shadow-2xs">
-                    SLoc: {selectedSloc}
-                  </span>
-                ) : (
-                  <span className="text-[#007AFF] font-semibold">Semua SLoc</span>
-                )}
-                {selectedStatus && selectedStatus !== 'ALL' && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-bold bg-white text-slate-800 border border-slate-200 shadow-2xs">
-                    Status:{' '}
-                    {selectedStatus === 'MATCH'
-                      ? 'Match'
-                      : selectedStatus === 'DEFICIT'
-                        ? 'Mismatch (-)'
-                        : selectedStatus === 'SURPLUS'
-                          ? 'Mismatch (+)'
-                          : 'Mismatch'}
-                  </span>
-                )}
-                <span className="text-slate-500 text-[11px] font-medium">({totalItems} baris ditemukan)</span>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleCloseTable}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-white/80 border border-transparent hover:border-slate-200 shadow-apple-xs transition-apple self-end sm:self-auto shrink-0 cursor-pointer"
-                title="Sembunyikan tabel rincian"
-              >
-                <X size={14} strokeWidth={2.4} />
-                <span>Sembunyikan Tabel</span>
-              </button>
-            </div>
-
-            {/* ─── Filters & Search Toolbar ─── */}
-            <div className="glass-card rounded-2xl p-4 border border-white/80 shadow-apple-card space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              {/* Search input */}
-              <div className="relative flex-1">
-                <Search size={15} strokeWidth={2.4} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={e => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
-                  placeholder="Cari Material, Batch, SLoc..."
-                  className="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-100/70 border border-slate-200/80 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF]/25 focus:border-[#007AFF] transition-apple"
-                />
-              </div>
-
-              {/* SLoc filter dropdown */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-500 shrink-0">SLoc:</span>
-                <select
-                  value={selectedSloc}
-                  onChange={e => {
-                    setSelectedSloc(e.target.value);
-                    setPage(1);
-                  }}
-                  className="px-3 py-2 rounded-xl bg-slate-100/70 border border-slate-200/80 text-xs font-bold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF]/25 cursor-pointer transition-apple"
-                >
-                  <option value="">Semua SLoc ({availableSlocs.length})</option>
-                  {availableSlocs.map(sloc => (
-                    <option key={sloc} value={sloc}>
-                      {sloc}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Page size */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-slate-500 shrink-0">Tampilkan:</span>
-                <select
-                  value={limit}
-                  onChange={e => {
-                    setLimit(parseInt(e.target.value, 10));
-                    setPage(1);
-                  }}
-                  className="px-3 py-2 rounded-xl bg-slate-100/70 border border-slate-200/80 text-xs font-bold text-slate-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#007AFF]/25 cursor-pointer transition-apple"
-                >
-                  <option value={25}>25 baris</option>
-                  <option value={50}>50 baris</option>
-                  <option value={100}>100 baris</option>
-                  <option value={250}>250 baris</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Status Tabs (iOS Segmented Pill Row) */}
-            <div className="flex items-center gap-1 overflow-x-auto p-1 rounded-xl bg-slate-200/50 backdrop-blur-md border border-slate-200/60 pt-1">
-              <button
-                onClick={() => {
-                  setSelectedStatus('ALL');
-                  setPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs transition-apple cursor-pointer ${
-                  selectedStatus === 'ALL'
-                    ? 'bg-white text-slate-900 shadow-[0_2px_8px_rgba(0,0,0,0.08)] font-bold rounded-[9px]'
-                    : 'text-slate-600 hover:text-slate-900 font-semibold'
-                }`}
-              >
-                Semua Data
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedStatus('DIFF');
-                  setPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs transition-apple cursor-pointer flex items-center gap-1.5 ${
-                  selectedStatus === 'DIFF'
-                    ? 'bg-[#FF3B30] text-white shadow-[0_2px_8px_rgba(255,59,48,0.28)] font-bold rounded-[9px]'
-                    : 'text-rose-700 hover:text-rose-900 font-semibold'
-                }`}
-              >
-                <AlertTriangle size={13} strokeWidth={2.4} />
-                <span>Mismatch ({currentSession.diffCount})</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedStatus('DEFICIT');
-                  setPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs transition-apple cursor-pointer ${
-                  selectedStatus === 'DEFICIT'
-                    ? 'bg-[#FF3B30] text-white shadow-[0_2px_8px_rgba(255,59,48,0.28)] font-bold rounded-[9px]'
-                    : 'text-slate-600 hover:text-slate-900 font-semibold'
-                }`}
-              >
-                Mismatch (-)
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedStatus('SURPLUS');
-                  setPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs transition-apple cursor-pointer ${
-                  selectedStatus === 'SURPLUS'
-                    ? 'bg-[#FF9500] text-white shadow-[0_2px_8px_rgba(255,149,0,0.28)] font-bold rounded-[9px]'
-                    : 'text-slate-600 hover:text-slate-900 font-semibold'
-                }`}
-              >
-                Mismatch (+)
-              </button>
-
-              <button
-                onClick={() => {
-                  setSelectedStatus('MATCH');
-                  setPage(1);
-                }}
-                className={`px-3 py-1.5 text-xs transition-apple cursor-pointer flex items-center gap-1.5 ${
-                  selectedStatus === 'MATCH'
-                    ? 'bg-[#34C759] text-white shadow-[0_2px_8px_rgba(52,199,89,0.28)] font-bold rounded-[9px]'
-                    : 'text-emerald-700 hover:text-emerald-900 font-semibold'
-                }`}
-              >
-                <CheckCircle2 size={13} strokeWidth={2.4} />
-                <span>Match ({currentSession.matchCount})</span>
-              </button>
-            </div>
-          </div>
-
-          {/* ─── Audit SLoc Data Table ─── */}
-          <div className="glass-card rounded-[24px] border border-white/80 shadow-apple-card overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100/70 backdrop-blur-md text-slate-600 font-extrabold uppercase text-[10px] tracking-wider border-b border-slate-200/80">
-                    <th className="py-3 px-3 w-16">Plant</th>
-                    <th className="py-3 px-3 w-20">SLoc</th>
-                    <th className="py-3 px-3 min-w-[170px]">Material</th>
-                    <th className="py-3 px-3 min-w-[120px]">Batch</th>
-                    <th className="py-3 px-3 text-right">SAP</th>
-                    <th className="py-3 px-3 text-right">Eom (KG)</th>
-                    <th className="py-3 px-3 text-right bg-blue-50/50 text-[#007AFF]">Qty Audit</th>
-                    <th className="py-3 px-3 text-right bg-blue-50/50 text-[#007AFF]">KG Audit</th>
-                    <th className="py-3 px-3 text-right bg-slate-200/40">Diff KG</th>
-                    <th className="py-3 px-3 text-right bg-slate-200/40">Diff</th>
-                    <th className="py-3 px-3 text-right text-slate-400">SAP</th>
-                    <th className="py-3 px-3 text-right text-slate-400">Actual</th>
-                    <th className="py-3 px-3 text-right text-slate-400">Diff Audit</th>
-                    <th className="py-3 px-3 text-center w-24">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/70 text-slate-800">
-                  {items.length === 0 ? (
-                    <tr>
-                      <td colSpan={14} className="py-12 text-center text-slate-500 font-medium">
-                        Tidak ada baris data yang cocok dengan kriteria filter saat ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    items.map((item, idx) => {
-                      const isMatch = item.status === 'MATCH';
-                      const isDeficit = item.status === 'DEFICIT';
-
-                      return (
-                        <tr
-                          key={item.id || idx}
-                          className={`hover:bg-slate-100/50 transition-colors ${
-                            !isMatch ? 'bg-rose-50/20' : ''
-                          }`}
-                        >
-                          <td className="py-2.5 px-3 font-semibold text-slate-600">{item.plant}</td>
-                          <td className="py-2.5 px-3">
-                            <span className="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] bg-slate-100 text-slate-800 border border-slate-200/80">
-                              {item.sloc}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
-                            {item.material}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-600">
-                            {item.batch || '-'}
-                          </td>
-
-                          {/* SAP Qty */}
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                            {item.sapQty.toLocaleString('id-ID')}
-                          </td>
-
-                          {/* Eom KG */}
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                            {item.eomKg.toLocaleString('id-ID', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 3,
-                            })}
-                          </td>
-
-                          {/* Qty Audit */}
-                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-blue-950 bg-blue-50/40">
-                            {item.qtyAudit.toLocaleString('id-ID')}
-                          </td>
-
-                          {/* KG Audit */}
-                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-blue-950 bg-blue-50/40">
-                            {item.kgAudit.toLocaleString('id-ID', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 3,
-                            })}
-                          </td>
-
-                          {/* Diff KG Audit */}
-                          <td
-                            className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-slate-100/30 ${
-                              item.diffKgAudit < -0.001
-                                ? 'text-[#FF3B30]'
-                                : item.diffKgAudit > 0.001
-                                  ? 'text-[#FF9500]'
-                                  : 'text-[#34C759]'
-                            }`}
-                          >
-                            {item.diffKgAudit.toLocaleString('id-ID', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 3,
-                            })}
-                            {item.diffKgAudit < -0.001 ? '-' : ''}
-                          </td>
-
-                          {/* Diff Qty */}
-                          <td
-                            className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-slate-100/30 ${
-                              item.diffQty < 0
-                                ? 'text-[#FF3B30]'
-                                : item.diffQty > 0
-                                  ? 'text-[#FF9500]'
-                                  : 'text-[#34C759]'
-                            }`}
-                          >
-                            {item.diffQty.toLocaleString('id-ID')}
-                            {item.diffQty < 0 ? '-' : ''}
-                          </td>
-
-                          {/* Secondary SAP Ref */}
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
-                            {item.sapRef !== null && item.sapRef !== undefined
-                              ? item.sapRef.toLocaleString('id-ID')
-                              : '-'}
-                          </td>
-
-                          {/* Actual */}
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
-                            {item.actual !== null && item.actual !== undefined
-                              ? item.actual.toLocaleString('id-ID')
-                              : '-'}
-                          </td>
-
-                          {/* Diff Audit */}
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-400">
-                            {item.diffAudit !== null && item.diffAudit !== undefined
-                              ? item.diffAudit.toLocaleString('id-ID')
-                              : '-'}
-                          </td>
-
-                          {/* Status Badge */}
-                          <td className="py-2.5 px-3 text-center">
-                            {isMatch ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70 shadow-2xs">
-                                Match
-                              </span>
-                            ) : isDeficit ? (
-                              <span
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70 shadow-2xs"
-                                title="Selisih kurang (-)"
-                              >
-                                Mismatch
-                              </span>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200/70 shadow-2xs"
-                                title="Selisih lebih (+)"
-                              >
-                                Mismatch
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Pagination footer */}
-            <div className="px-4 py-3 bg-white/50 backdrop-blur-md border-t border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600 font-medium">
-              <div>
-                Menampilkan{' '}
-                <strong className="text-slate-900 font-bold">
-                  {items.length === 0 ? 0 : (page - 1) * limit + 1}
-                </strong>{' '}
-                sampai{' '}
-                <strong className="text-slate-900 font-bold">
-                  {Math.min(page * limit, totalItems)}
-                </strong>{' '}
-                dari <strong className="text-slate-900 font-bold">{totalItems}</strong> baris data
-              </div>
-
-              <div className="flex items-center gap-1.5 self-center">
-                <button
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  disabled={page <= 1}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200/80 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 shadow-apple-xs transition-apple cursor-pointer"
-                >
-                  Sebelumnya
-                </button>
-                <span className="px-3 py-1.5 font-bold text-slate-800">
-                  Halaman {page} dari {totalPages}
-                </span>
-                <button
-                  onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                  disabled={page >= totalPages}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200/80 bg-white font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 shadow-apple-xs transition-apple cursor-pointer"
-                >
-                  Selanjutnya
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </main>
-
-      {/* ─── Upload Audit Modal (Apple Sheet Style) ─── */}
-      {isUploadOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/25 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white/95 backdrop-blur-2xl w-full max-w-lg rounded-3xl shadow-apple-card border border-white/80 overflow-hidden flex flex-col">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-slate-200/50 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 tracking-tight">Upload Data Audit SLoc</h3>
-                <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                  Pilih file Excel (.xlsx, .xls) atau .csv hasil export SAP
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsUploadOpen(false)}
-                className="w-7 h-7 rounded-xl bg-slate-100/70 hover:bg-slate-200/70 text-slate-400 hover:text-slate-700 flex items-center justify-center transition-apple cursor-pointer"
-                title="Tutup"
-              >
-                <X size={14} strokeWidth={2.4} />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <form onSubmit={handleUploadSubmit} className="p-5 space-y-4">
-              {uploadError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200/80 text-rose-700 text-xs font-medium flex items-center gap-2">
-                  <AlertTriangle size={15} className="shrink-0 text-rose-600" />
-                  <span>{uploadError}</span>
-                </div>
+        {/* ─── Unified Collapsible Audit Detail Table Card ─── */}
+        {currentSession && (
+          <section ref={tableRef} className="neu-card overflow-hidden">
+            {/* Interactive Header Bar */}
+            <div
+              className={cn(
+                'px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+                showTable && 'border-b border-[var(--neu-divider)]'
               )}
-
-              {/* Title & Date */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                    Judul Sesi
-                  </label>
-                  <input
-                    type="text"
-                    value={uploadTitle}
-                    onChange={e => setUploadTitle(e.target.value)}
-                    placeholder="Contoh: Audit Fisik SLoc 5M"
-                    className="w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/15 transition-apple"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                    Tanggal Audit
-                  </label>
-                  <input
-                    type="date"
-                    value={uploadDate}
-                    onChange={e => setUploadDate(e.target.value)}
-                    className="w-full h-9 px-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:border-[#007AFF] focus:ring-2 focus:ring-[#007AFF]/15 transition-apple cursor-pointer"
-                  />
-                </div>
-              </div>
-
-              {/* File Dropzone / Selected File Card */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  File Laporan SAP
-                </label>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".xlsx,.xls,.csv,.txt"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-                {uploadFile ? (
-                  <div className="flex items-center justify-between p-3.5 rounded-2xl bg-blue-50/60 border border-blue-200/60 shadow-apple-xs">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-white text-[#007AFF] border border-blue-100 flex items-center justify-center shrink-0 shadow-2xs">
-                        <FileSpreadsheet size={18} strokeWidth={2.2} />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 truncate">
-                          {uploadFile.name}
-                        </p>
-                        <p className="text-[11px] text-blue-700/80 font-medium">
-                          {(uploadFile.size / 1024).toFixed(1)} KB • Siap diproses
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        setUploadFile(null);
-                        if (fileInputRef.current) fileInputRef.current.value = '';
-                      }}
-                      className="w-7 h-7 rounded-lg text-blue-600/70 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-apple shrink-0 cursor-pointer"
-                      title="Ganti file"
-                    >
-                      <X size={14} strokeWidth={2.4} />
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className="group border border-dashed border-slate-300 hover:border-[#007AFF] rounded-2xl p-6 text-center cursor-pointer transition-apple bg-slate-50/50 hover:bg-blue-50/30"
-                  >
-                    <div className="w-10 h-10 rounded-xl bg-white text-slate-500 group-hover:text-[#007AFF] border border-slate-200/80 group-hover:border-blue-200/60 flex items-center justify-center mx-auto mb-2.5 transition-apple shadow-apple-xs">
-                      <Upload size={18} strokeWidth={2.2} />
-                    </div>
-                    <p className="text-xs font-semibold text-slate-700 group-hover:text-[#007AFF] transition-colors">
-                      Pilih file Excel / CSV dari komputer
-                    </p>
-                    <p className="text-[11px] text-slate-500 font-medium mt-0.5">
-                      Mendukung format .xlsx, .xls, .csv hasil export SAP
-                    </p>
-                  </div>
+            >
+              <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+                <h2 className="text-[13.5px] font-bold text-[var(--neu-text)] tracking-tight">
+                  Rincian Item Audit
+                </h2>
+                <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded-md neu-inset-sm text-[var(--neu-text-secondary)]">
+                  {totalItems.toLocaleString('id-ID')} baris
+                </span>
+                {!showTable && (
+                  <span className="text-[11.5px] text-[var(--neu-text-muted)]">
+                    Klik bar SLoc/status pada grafik di atas atau buka tabel lengkap
+                  </span>
                 )}
               </div>
 
-              {/* Action Buttons */}
-              <div className="pt-2 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (showTable) {
+                    handleCloseTable();
+                  } else {
+                    setShowTable(true);
+                    scrollToTable();
+                  }
+                }}
+                className={cn(
+                  'neu-btn h-8 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 self-end sm:self-auto shrink-0 cursor-pointer',
+                  showTable && 'text-[var(--neu-text-secondary)]'
+                )}
+              >
+                {showTable ? (
+                  <>
+                    <span>Sembunyikan Tabel</span>
+                    <ChevronUp size={14} strokeWidth={2.3} />
+                  </>
+                ) : (
+                  <>
+                    <span>Buka Tabel Lengkap</span>
+                    <ChevronDown size={14} strokeWidth={2.3} />
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Expanded Toolbar, 14-Column Table & Pagination */}
+            <AnimatePresence initial={false}>
+              {showTable && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.22, ease: EASE }}
+                  className="overflow-hidden"
+                >
+                  {/* Toolbar */}
+                  <div className="px-4 sm:px-5 py-3 border-b border-[var(--neu-divider)] space-y-3">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                      {/* Search input */}
+                      <div className="relative flex-1">
+                        <Search
+                          size={14}
+                          strokeWidth={2.3}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--neu-text-muted)] pointer-events-none"
+                        />
+                        <input
+                          type="text"
+                          value={search}
+                          onChange={e => {
+                            setSearch(e.target.value);
+                            setPage(1);
+                          }}
+                          placeholder="Cari Material, Batch, SLoc..."
+                          className="neu-input w-full h-8.5 pl-8.5 pr-8 rounded-xl text-xs font-semibold"
+                        />
+                        {search && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearch('');
+                              setPage(1);
+                            }}
+                            aria-label="Hapus pencarian"
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--neu-text-muted)] hover:text-[var(--neu-text)] cursor-pointer"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* SLoc + Limit selectors */}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          value={selectedSloc}
+                          onChange={e => {
+                            setSelectedSloc(e.target.value);
+                            setPage(1);
+                          }}
+                          aria-label="Filter SLoc"
+                          className="neu-input h-8.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          <option value="">Semua SLoc ({availableSlocs.length})</option>
+                          {availableSlocs.map(sloc => (
+                            <option key={sloc} value={sloc}>
+                              {sloc}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          value={limit}
+                          onChange={e => {
+                            setLimit(parseInt(e.target.value, 10));
+                            setPage(1);
+                          }}
+                          aria-label="Jumlah baris per halaman"
+                          className="neu-input h-8.5 px-2.5 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          <option value={25}>25 baris</option>
+                          <option value={50}>50 baris</option>
+                          <option value={100}>100 baris</option>
+                          <option value={250}>250 baris</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Segmented Status Tabs */}
+                    <div className="neu-inset-sm p-1 rounded-xl inline-flex items-center gap-1 overflow-x-auto max-w-full">
+                      {(
+                        [
+                          { key: 'ALL', label: 'Semua', activeCls: 'bg-[var(--neu-surface)] text-[var(--neu-text)] shadow-[var(--neu-shadow-xs)]' },
+                          { key: 'DIFF', label: `Mismatch (${currentSession.diffCount})`, activeCls: 'bg-[var(--neu-red-bar)] text-white shadow-sm' },
+                          { key: 'DEFICIT', label: 'Mismatch (-)', activeCls: 'bg-[var(--neu-red-bar)] text-white shadow-sm' },
+                          { key: 'SURPLUS', label: 'Mismatch (+)', activeCls: 'bg-[var(--neu-amber-bar)] text-white shadow-sm' },
+                          { key: 'MATCH', label: `Match (${currentSession.matchCount})`, activeCls: 'bg-[var(--neu-green-bar)] text-white shadow-sm' },
+                        ] as const
+                      ).map(tab => {
+                        const active = selectedStatus === tab.key;
+                        return (
+                          <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => {
+                              setSelectedStatus(tab.key);
+                              setPage(1);
+                            }}
+                            className={cn(
+                              'px-3 py-1 rounded-lg text-[11.5px] font-bold transition-all whitespace-nowrap cursor-pointer',
+                              active
+                                ? tab.activeCls
+                                : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                            )}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 14-Column Table */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[var(--neu-inset-bg)]/70 text-[var(--neu-text-muted)] font-extrabold uppercase text-[10px] tracking-wider border-b border-[var(--neu-divider)]">
+                          <th className="py-2.5 px-3 w-16">Plant</th>
+                          <th className="py-2.5 px-3 w-20">SLoc</th>
+                          <th className="py-2.5 px-3 min-w-[170px]">Material</th>
+                          <th className="py-2.5 px-3 min-w-[120px]">Batch</th>
+                          <th className="py-2.5 px-3 text-right">SAP</th>
+                          <th className="py-2.5 px-3 text-right">Eom (KG)</th>
+                          <th className="py-2.5 px-3 text-right bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]">
+                            Qty Audit
+                          </th>
+                          <th className="py-2.5 px-3 text-right bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]">
+                            KG Audit
+                          </th>
+                          <th className="py-2.5 px-3 text-right bg-[var(--neu-inset-bg)]">Diff KG</th>
+                          <th className="py-2.5 px-3 text-right bg-[var(--neu-inset-bg)]">Diff</th>
+                          <th className="py-2.5 px-3 text-right">SAP</th>
+                          <th className="py-2.5 px-3 text-right">Actual</th>
+                          <th className="py-2.5 px-3 text-right">Diff Audit</th>
+                          <th className="py-2.5 px-3 text-center w-24">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--neu-divider)] text-[var(--neu-text)]">
+                        {loading && items.length === 0 ? (
+                          <tr>
+                            <td colSpan={14} className="py-10 text-center text-xs text-[var(--neu-text-muted)]">
+                              <span className="inline-flex items-center gap-2 font-semibold">
+                                <RefreshCw size={14} className="animate-spin text-[var(--neu-accent)]" />
+                                Memuat data baris audit...
+                              </span>
+                            </td>
+                          </tr>
+                        ) : items.length === 0 ? (
+                          <tr>
+                            <td colSpan={14} className="py-10 text-center text-xs text-[var(--neu-text-muted)] font-medium">
+                              Tidak ada baris data yang cocok dengan kriteria filter saat ini.
+                            </td>
+                          </tr>
+                        ) : (
+                          items.map((item, idx) => {
+                            const isMatch = item.status === 'MATCH';
+                            const isDeficit = item.status === 'DEFICIT';
+
+                            return (
+                              <tr
+                                key={item.id || idx}
+                                className={cn(
+                                  'hover:bg-[var(--neu-row-hover)] transition-colors',
+                                  !isMatch &&
+                                    (isDeficit
+                                      ? 'bg-[var(--neu-red-soft)]/30'
+                                      : 'bg-[var(--neu-amber-soft)]/30')
+                                )}
+                              >
+                                <td className="py-2.5 px-3 font-semibold text-[var(--neu-text-secondary)]">
+                                  {item.plant}
+                                </td>
+                                <td className="py-2.5 px-3">
+                                  <span className="px-2 py-0.5 rounded-md font-mono font-bold text-[11px] neu-inset-sm text-[var(--neu-text)]">
+                                    {item.sloc}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 font-mono font-bold text-[var(--neu-text)]">
+                                  {item.material}
+                                </td>
+                                <td className="py-2.5 px-3 font-mono text-[var(--neu-text-secondary)]">
+                                  {item.batch || '-'}
+                                </td>
+
+                                {/* SAP Qty */}
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--neu-text-secondary)]">
+                                  {item.sapQty.toLocaleString('id-ID')}
+                                </td>
+
+                                {/* Eom KG */}
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--neu-text-secondary)]">
+                                  {item.eomKg.toLocaleString('id-ID', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 3,
+                                  })}
+                                </td>
+
+                                {/* Qty Audit */}
+                                <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-[var(--neu-accent-soft)]/45 text-[var(--neu-text)]">
+                                  {item.qtyAudit.toLocaleString('id-ID')}
+                                </td>
+
+                                {/* KG Audit */}
+                                <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-[var(--neu-accent-soft)]/45 text-[var(--neu-text)]">
+                                  {item.kgAudit.toLocaleString('id-ID', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 3,
+                                  })}
+                                </td>
+
+                                {/* Diff KG Audit */}
+                                <td
+                                  className={cn(
+                                    'py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-[var(--neu-inset-bg)]/35',
+                                    item.diffKgAudit < -0.001
+                                      ? 'text-[var(--neu-red)]'
+                                      : item.diffKgAudit > 0.001
+                                        ? 'text-[var(--neu-amber)]'
+                                        : 'text-[var(--neu-green)]'
+                                  )}
+                                >
+                                  {item.diffKgAudit > 0.001 ? '+' : ''}
+                                  {item.diffKgAudit.toLocaleString('id-ID', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 3,
+                                  })}
+                                </td>
+
+                                {/* Diff Qty */}
+                                <td
+                                  className={cn(
+                                    'py-2.5 px-3 text-right font-mono font-bold tabular-nums bg-[var(--neu-inset-bg)]/35',
+                                    item.diffQty < 0
+                                      ? 'text-[var(--neu-red)]'
+                                      : item.diffQty > 0
+                                        ? 'text-[var(--neu-amber)]'
+                                        : 'text-[var(--neu-green)]'
+                                  )}
+                                >
+                                  {item.diffQty > 0 ? '+' : ''}
+                                  {item.diffQty.toLocaleString('id-ID')}
+                                </td>
+
+                                {/* Secondary SAP Ref */}
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--neu-text-muted)]">
+                                  {item.sapRef !== null && item.sapRef !== undefined
+                                    ? item.sapRef.toLocaleString('id-ID')
+                                    : '-'}
+                                </td>
+
+                                {/* Actual */}
+                                <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--neu-text-muted)]">
+                                  {item.actual !== null && item.actual !== undefined
+                                    ? item.actual.toLocaleString('id-ID')
+                                    : '-'}
+                                </td>
+
+                                {/* Diff Audit */}
+                                <td
+                                  className={cn(
+                                    'py-2.5 px-3 text-right font-mono tabular-nums',
+                                    item.diffAudit !== null && item.diffAudit !== undefined && item.diffAudit < 0
+                                      ? 'text-[var(--neu-red)]'
+                                      : item.diffAudit !== null && item.diffAudit !== undefined && item.diffAudit > 0
+                                        ? 'text-[var(--neu-amber)]'
+                                        : 'text-[var(--neu-text-muted)]'
+                                  )}
+                                >
+                                  {item.diffAudit !== null && item.diffAudit !== undefined
+                                    ? `${item.diffAudit > 0 ? '+' : ''}${item.diffAudit.toLocaleString('id-ID')}`
+                                    : '-'}
+                                </td>
+
+                                {/* Status Badge */}
+                                <td className="py-2.5 px-3 text-center">
+                                  {isMatch ? (
+                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--neu-green-soft)] text-[var(--neu-green)]">
+                                      Match
+                                    </span>
+                                  ) : isDeficit ? (
+                                    <span
+                                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--neu-red-soft)] text-[var(--neu-red)] whitespace-nowrap"
+                                      title="Selisih kurang (-)"
+                                    >
+                                      Mismatch (-)
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--neu-amber-soft)] text-[var(--neu-amber)] whitespace-nowrap"
+                                      title="Selisih lebih (+)"
+                                    >
+                                      Mismatch (+)
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Pagination Footer */}
+                  <div className="px-4 sm:px-5 py-3 border-t border-[var(--neu-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[var(--neu-text-secondary)]">
+                    <div className="font-medium">
+                      Menampilkan{' '}
+                      <strong className="text-[var(--neu-text)] font-bold tabular-nums">
+                        {items.length === 0 ? 0 : (page - 1) * limit + 1}
+                      </strong>{' '}
+                      –{' '}
+                      <strong className="text-[var(--neu-text)] font-bold tabular-nums">
+                        {Math.min(page * limit, totalItems)}
+                      </strong>{' '}
+                      dari{' '}
+                      <strong className="text-[var(--neu-text)] font-bold tabular-nums">
+                        {totalItems.toLocaleString('id-ID')}
+                      </strong>{' '}
+                      baris
+                    </div>
+
+                    <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => setPage(p => Math.max(1, p - 1))}
+                        disabled={page <= 1}
+                        className="neu-btn h-8 px-3 rounded-xl font-bold text-xs inline-flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                      >
+                        <ChevronLeft size={13} />
+                        <span>Sebelumnya</span>
+                      </button>
+                      <span className="px-2.5 font-mono font-bold text-[11px] text-[var(--neu-text)] tabular-nums">
+                        {page} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                        disabled={page >= totalPages}
+                        className="neu-btn h-8 px-3 rounded-xl font-bold text-xs inline-flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                      >
+                        <span>Selanjutnya</span>
+                        <ChevronRight size={13} />
+                      </button>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </section>
+        )}
+      </main>
+
+      {/* ─── Upload Audit Modal ─── */}
+      <AnimatePresence>
+        {isUploadOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => {
+              if (!isSubmitting) setIsUploadOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 8 }}
+              transition={{ duration: 0.18, ease: EASE }}
+              onClick={e => e.stopPropagation()}
+              className="neu-float w-full max-w-lg rounded-2xl overflow-hidden flex flex-col"
+            >
+              {/* Modal Header */}
+              <div className="px-5 py-4 border-b border-[var(--neu-divider)] flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--neu-text)] tracking-tight">
+                    Upload Data Audit SLoc
+                  </h3>
+                  <p className="text-[11px] text-[var(--neu-text-muted)] font-medium mt-0.5">
+                    Pilih file Excel (.xlsx, .xls) atau .csv hasil export SAP
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setIsUploadOpen(false)}
-                  className="h-9 px-4 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-apple cursor-pointer"
+                  disabled={isSubmitting}
+                  className="neu-btn w-7 h-7 rounded-xl flex items-center justify-center text-[var(--neu-text-muted)] hover:text-[var(--neu-text)] cursor-pointer"
+                  title="Tutup"
+                  aria-label="Tutup modal upload"
                 >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting || !uploadFile}
-                  className="h-9 px-4 rounded-xl text-xs font-semibold bg-[#007AFF] hover:bg-[#0071E3] text-white shadow-apple-xs hover:scale-[1.01] active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none transition-apple flex items-center gap-1.5 cursor-pointer"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <RefreshCw size={13} className="animate-spin" />
-                      <span>Memproses...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 size={13} strokeWidth={2.4} />
-                      <span>Simpan Data Audit</span>
-                    </>
-                  )}
+                  <X size={14} strokeWidth={2.4} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              {/* Modal Body */}
+              <form onSubmit={handleUploadSubmit} className="p-5 space-y-4">
+                {uploadError && (
+                  <div className="p-3 rounded-xl bg-[var(--neu-red-soft)] text-[var(--neu-red)] text-xs font-semibold flex items-center gap-2">
+                    <AlertTriangle size={15} className="shrink-0" />
+                    <span>{uploadError}</span>
+                  </div>
+                )}
+
+                {/* Title & Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider font-mono text-[var(--neu-text-muted)] mb-1.5">
+                      Judul Sesi
+                    </label>
+                    <input
+                      type="text"
+                      value={uploadTitle}
+                      onChange={e => setUploadTitle(e.target.value)}
+                      placeholder="Contoh: Audit Fisik SLoc 5M"
+                      className="neu-input w-full h-9 px-3 rounded-xl text-xs font-medium"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider font-mono text-[var(--neu-text-muted)] mb-1.5">
+                      Tanggal Audit
+                    </label>
+                    <input
+                      type="date"
+                      value={uploadDate}
+                      onChange={e => setUploadDate(e.target.value)}
+                      className="neu-input w-full h-9 px-3 rounded-xl text-xs font-semibold font-mono cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* File Dropzone / Selected File Card */}
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider font-mono text-[var(--neu-text-muted)] mb-1.5">
+                    File Laporan SAP
+                  </label>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv,.txt"
+                    onChange={handleFileChange}
+                    className="hidden"
+                  />
+                  {uploadFile ? (
+                    <div className="neu-inset-sm flex items-center justify-between p-3.5 rounded-2xl">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl neu-icon-well text-[var(--neu-accent)] flex items-center justify-center shrink-0">
+                          <FileSpreadsheet size={18} strokeWidth={2.2} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[var(--neu-text)] truncate">
+                            {uploadFile.name}
+                          </p>
+                          <p className="text-[11px] font-mono text-[var(--neu-accent)] font-semibold">
+                            {(uploadFile.size / 1024).toFixed(1)} KB · Siap diproses
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setUploadFile(null);
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="w-7 h-7 rounded-lg text-[var(--neu-text-muted)] hover:text-[var(--neu-red)] flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                        title="Ganti file"
+                      >
+                        <X size={14} strokeWidth={2.4} />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      onClick={() => fileInputRef.current?.click()}
+                      onDragOver={e => {
+                        e.preventDefault();
+                        setIsDraggingFile(true);
+                      }}
+                      onDragLeave={() => setIsDraggingFile(false)}
+                      onDrop={handleDropFile}
+                      className={cn(
+                        'group neu-inset-sm border border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all',
+                        isDraggingFile
+                          ? 'border-[var(--neu-accent)] ring-2 ring-[var(--neu-accent)]/25'
+                          : 'border-[var(--neu-divider)] hover:border-[var(--neu-accent)]'
+                      )}
+                    >
+                      <div className="w-10 h-10 rounded-xl neu-icon-well text-[var(--neu-text-muted)] group-hover:text-[var(--neu-accent)] flex items-center justify-center mx-auto mb-2.5 transition-colors">
+                        <Upload size={18} strokeWidth={2.2} />
+                      </div>
+                      <p className="text-xs font-semibold text-[var(--neu-text)] group-hover:text-[var(--neu-accent)] transition-colors">
+                        Klik atau seret file Excel / CSV ke sini
+                      </p>
+                      <p className="text-[11px] text-[var(--neu-text-muted)] font-medium mt-0.5">
+                        Mendukung format .xlsx, .xls, .csv, .txt hasil export SAP
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                {/* Action Buttons */}
+                <div className="pt-2 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsUploadOpen(false)}
+                    disabled={isSubmitting}
+                    className="neu-btn h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || !uploadFile}
+                    className="neu-btn-primary h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-50 disabled:pointer-events-none flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <RefreshCw size={13} className="animate-spin" />
+                        <span>Memproses...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 size={13} strokeWidth={2.4} />
+                        <span>Simpan Data Audit</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1323,7 +1620,7 @@ export default function AuditSlocPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center text-xs font-semibold text-slate-400">
+        <div className="min-h-screen bg-[var(--neu-bg)] flex items-center justify-center text-xs font-semibold text-[var(--neu-text-muted)]">
           Memuat Audit SLoc...
         </div>
       }

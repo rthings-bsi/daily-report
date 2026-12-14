@@ -1,0 +1,1483 @@
+import type { Prisma } from '@prisma/client';
+import { NextRequest, NextResponse } from 'next/server';
+import { ApiError, hasPermission, requirePermission, requireUserContext, respondError, type UserContext } from './api-helpers';
+import { prisma } from './db';
+import {
+  computeAssessmentSummary,
+  DEFAULT_KPI_GRADE_SCALE,
+  DEFAULT_KPI_INDICATORS,
+  DEFAULT_KPI_SIGNOFF,
+  DEFAULT_KPI_TEMPLATE_META,
+  evaluateKpiEntry,
+  normalizeKpiSignOff,
+  type KpiComputedEntry,
+  type KpiGradeThreshold,
+  type KpiIndicatorRule,
+  type KpiMonthlyEntryInput,
+  type KpiMonthlySummaryItem,
+  type KpiSignOffConfig,
+  type KpiTierName,
+  type KpiTierScore,
+} from './kpi';
+
+export interface SerializedKpiTemplate {
+  id: string;
+  code: string;
+  name: string;
+  formNo: string;
+  revision: string;
+  division: string;
+  department: string;
+  jabatan: string;
+  description: string | null;
+  isDefault: boolean;
+  gradeScale: KpiGradeThreshold[];
+  indicators: KpiIndicatorRule[];
+  signOff: KpiSignOffConfig;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SerializedKpiAssessment {
+  id: string;
+  templateId: string | null;
+  periode: number;
+  employeeName: string;
+  absentNo: string;
+  jabatan: string;
+  division: string;
+  department: string;
+  gudangId: number | null;
+  formNo: string;
+  revision: string;
+  sourceType: string;
+  sourceFileName: string | null;
+  indicators: KpiIndicatorRule[];
+  gradeScale: KpiGradeThreshold[];
+  signOff: KpiSignOffConfig;
+  avgScore: number;
+  finalGrade: string;
+  activeMonths: number;
+  monthlySummary: KpiMonthlySummaryItem[];
+  entries: KpiComputedEntry[];
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const KPI_OWNER_ALL = '__all__';
+
+export interface KpiAccessScope {
+  isGlobal: boolean;
+  allowedGudangs: number[] | null;
+}
+
+/** Resolve which warehouses a user can access in KPI (`null` = all warehouses / global). */
+export function resolveKpiAccessScope(ctx: UserContext): KpiAccessScope {
+  if (ctx.isAdmin || ctx.roleScope === 'global') {
+    return { isGlobal: true, allowedGudangs: null };
+  }
+  if (ctx.roleScope === 'merger' && Array.isArray(ctx.mergerGudangIds)) {
+    const ids = Array.from(
+      new Set(
+        ctx.mergerGudangIds.filter(
+          (id) => Number.isInteger(id) && id >= 1 && id <= 14
+        )
+      )
+    ).sort((a, b) => a - b);
+    return { isGlobal: false, allowedGudangs: ids };
+  }
+  if (ctx.gudangId && Number.isInteger(ctx.gudangId) && ctx.gudangId >= 1 && ctx.gudangId <= 14) {
+    return { isGlobal: false, allowedGudangs: [ctx.gudangId] };
+  }
+  return { isGlobal: false, allowedGudangs: [] };
+}
+
+/** Resolve effective owner username filter. Non-global roles are always pinned to self; global defaults to self unless overridden. */
+export function resolveKpiOwnerFilter(
+  ctx: UserContext,
+  requestedOwner?: string | null,
+  allowAll = false
+): { effectiveOwner: string | null; isAllOwners: boolean } {
+  const scope = resolveKpiAccessScope(ctx);
+  if (!scope.isGlobal) {
+    return { effectiveOwner: ctx.username, isAllOwners: false };
+  }
+  const clean = (requestedOwner ?? '').trim();
+  if (allowAll && clean === KPI_OWNER_ALL) {
+    return { effectiveOwner: null, isAllOwners: true };
+  }
+  if (clean && clean !== KPI_OWNER_ALL) {
+    return { effectiveOwner: clean, isAllOwners: false };
+  }
+  return { effectiveOwner: ctx.username, isAllOwners: false };
+}
+
+export function canManageKpiData(ctx: UserContext): boolean {
+  return ctx.isAdmin || hasPermission(ctx, 'kpi');
+}
+
+export function buildKpiAssessmentWhere(
+  ctx: UserContext,
+  extra?: Record<string, unknown>,
+  requestedOwner?: string | null,
+  allowAll = false
+): Record<string, unknown> {
+  const scope = resolveKpiAccessScope(ctx);
+  const owner = resolveKpiOwnerFilter(ctx, requestedOwner, allowAll);
+  const base: Record<string, unknown> = { ...(extra ?? {}) };
+
+  if (scope.isGlobal) {
+    if (!owner.isAllOwners && owner.effectiveOwner) {
+      base.createdBy = owner.effectiveOwner;
+    }
+    return base;
+  }
+
+  base.createdBy = ctx.username;
+  if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
+    base.gudangId =
+      scope.allowedGudangs.length === 1
+        ? scope.allowedGudangs[0]
+        : { in: scope.allowedGudangs };
+    return base;
+  }
+  // Fail-closed: non-global user with no assigned warehouse sees only self-created unscoped items
+  base.gudangId = null;
+  return base;
+}
+
+export function buildKpiModuleRecordWhere(
+  ctx: UserContext,
+  extra?: Record<string, unknown>,
+  requestedOwner?: string | null
+): Record<string, unknown> {
+  const scope = resolveKpiAccessScope(ctx);
+  // Raw supporting module queries always pin to a single owner (never '__all__') to prevent doubling
+  const { effectiveOwner } = resolveKpiOwnerFilter(ctx, requestedOwner, false);
+  const base: Record<string, unknown> = {
+    ...(extra ?? {}),
+    uploadedBy: effectiveOwner ?? ctx.username,
+  };
+  if (scope.isGlobal) return base;
+  if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
+    base.gudangId =
+      scope.allowedGudangs.length === 1
+        ? scope.allowedGudangs[0]
+        : { in: scope.allowedGudangs };
+    return base;
+  }
+  base.gudangId = -1;
+  return base;
+}
+
+export function assertKpiAssessmentAccess(
+  ctx: UserContext,
+  row: { gudangId: number | null; createdBy: string | null }
+): void {
+  const scope = resolveKpiAccessScope(ctx);
+  if (scope.isGlobal) return;
+  if (row.createdBy !== ctx.username) {
+    throw new ApiError(403, 'Forbidden: scorecard KPI ini milik pengguna lain');
+  }
+  if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
+    if (row.gudangId !== null && scope.allowedGudangs.includes(row.gudangId)) {
+      return;
+    }
+    throw new ApiError(403, 'Forbidden: scorecard KPI berada di luar cakupan gudang Anda');
+  }
+  if (row.gudangId === null) {
+    return;
+  }
+  throw new ApiError(403, 'Forbidden: scorecard KPI ini milik pengguna atau gudang lain');
+}
+
+export function resolveKpiWriteGudangId(
+  ctx: UserContext,
+  requestedGudangId: number | null | undefined,
+  allowMergerDefault = true
+): number | null {
+  const scope = resolveKpiAccessScope(ctx);
+  const cleanReq =
+    typeof requestedGudangId === 'number' &&
+    Number.isInteger(requestedGudangId) &&
+    requestedGudangId >= 1 &&
+    requestedGudangId <= 14
+      ? requestedGudangId
+      : null;
+
+  if (scope.isGlobal) return cleanReq;
+
+  const allowed = scope.allowedGudangs ?? [];
+  if (allowed.length === 0) {
+    if (cleanReq !== null) {
+      throw new ApiError(403, 'Forbidden: akun Anda belum terikat ke gudang PIC');
+    }
+    return null;
+  }
+
+  if (cleanReq !== null) {
+    if (!allowed.includes(cleanReq)) {
+      throw new ApiError(
+        403,
+        `Forbidden: akses KPI Anda dibatasi untuk Gudang ${allowed.join(', ')}`
+      );
+    }
+    return cleanReq;
+  }
+
+  if (allowed.length === 1) return allowed[0];
+  if (allowMergerDefault) return allowed[0];
+  throw new ApiError(
+    400,
+    `Pilih target gudang spesifik sesuai cakupan akses Anda (Gudang ${allowed.join(', ')})`
+  );
+}
+
+export interface KpiModuleQueryScope {
+  isGlobal: boolean;
+  allowedGudangs: number[] | null;
+  effectiveGudangId: number;
+  gudangIdsForSync?: number[];
+  gudangWhere: Record<string, unknown>;
+}
+
+export function resolveKpiModuleQueryScope(
+  ctx: UserContext,
+  requestedGudangId: number
+): KpiModuleQueryScope {
+  const scope = resolveKpiAccessScope(ctx);
+  const cleanReq =
+    Number.isInteger(requestedGudangId) && requestedGudangId >= 1 && requestedGudangId <= 14
+      ? requestedGudangId
+      : 0;
+
+  if (scope.isGlobal) {
+    return {
+      isGlobal: true,
+      allowedGudangs: null,
+      effectiveGudangId: cleanReq,
+      gudangWhere: cleanReq > 0 ? { gudangId: cleanReq } : {},
+    };
+  }
+
+  const allowed = scope.allowedGudangs ?? [];
+  if (allowed.length === 0) {
+    return {
+      isGlobal: false,
+      allowedGudangs: [],
+      effectiveGudangId: -1,
+      gudangWhere: { gudangId: -1 },
+    };
+  }
+
+  if (allowed.length === 1) {
+    const gId = allowed[0];
+    return {
+      isGlobal: false,
+      allowedGudangs: allowed,
+      effectiveGudangId: gId,
+      gudangWhere: { gudangId: gId },
+    };
+  }
+
+  if (cleanReq > 0 && allowed.includes(cleanReq)) {
+    return {
+      isGlobal: false,
+      allowedGudangs: allowed,
+      effectiveGudangId: cleanReq,
+      gudangIdsForSync: [cleanReq],
+      gudangWhere: { gudangId: cleanReq },
+    };
+  }
+
+  return {
+    isGlobal: false,
+    allowedGudangs: allowed,
+    effectiveGudangId: 0,
+    gudangIdsForSync: allowed,
+    gudangWhere: { gudangId: { in: allowed } },
+  };
+}
+
+export function scopeUploadedModuleRows<T extends { gudangId: number | null }>(
+  ctx: UserContext,
+  rows: T[],
+  moduleLabel: string
+): { rows: T[]; warnings: string[]; skippedOtherGudang: number } {
+  const scope = resolveKpiAccessScope(ctx);
+  if (scope.isGlobal) {
+    return { rows, warnings: [], skippedOtherGudang: 0 };
+  }
+
+  const allowed = scope.allowedGudangs ?? [];
+  if (allowed.length === 0) {
+    throw new ApiError(
+      403,
+      'Forbidden: akun Anda belum terikat ke gudang PIC untuk mengupload data pendukung KPI.'
+    );
+  }
+
+  let skippedOtherGudang = 0;
+  let hasExplicitOtherGudang = false;
+  for (const r of rows) {
+    if (r.gudangId !== null && !allowed.includes(r.gudangId)) {
+      hasExplicitOtherGudang = true;
+      break;
+    }
+  }
+
+  const scoped: T[] = [];
+  for (const r of rows) {
+    if (r.gudangId !== null) {
+      if (allowed.includes(r.gudangId)) {
+        scoped.push(r);
+      } else {
+        skippedOtherGudang++;
+      }
+      continue;
+    }
+    // Single-gudang file with blank/unmapped row belongs to the uploader's warehouse unless multi-warehouse rows were present
+    if (allowed.length === 1 && !hasExplicitOtherGudang) {
+      scoped.push({ ...r, gudangId: allowed[0] });
+    } else {
+      skippedOtherGudang++;
+    }
+  }
+
+  if (scoped.length === 0) {
+    throw new ApiError(
+      400,
+      `Tidak ada baris data ${moduleLabel} yang sesuai cakupan akses Anda (Gudang ${allowed.join(', ')}).${
+        skippedOtherGudang > 0 ? ` (${skippedOtherGudang} baris di luar gudang Anda diabaikan)` : ''
+      }`
+    );
+  }
+
+  const warnings: string[] = [];
+  if (skippedOtherGudang > 0) {
+    warnings.push(
+      `${skippedOtherGudang} baris di luar cakupan gudang Anda (Gudang ${allowed.join(', ')}) otomatis dilewati.`
+    );
+  }
+
+  return { rows: scoped, warnings, skippedOtherGudang };
+}
+
+export function buildKpiModuleSyncScopeWhere(
+  year: number,
+  gudangId: number,
+  gudangIds?: number[],
+  ownerUsername?: string | null
+): Record<string, unknown> {
+  const ownerClause = ownerUsername ? { uploadedBy: ownerUsername } : {};
+  if (gudangId > 0) return { year, gudangId, ...ownerClause };
+  if (gudangIds && gudangIds.length > 0) return { year, gudangId: { in: gudangIds }, ...ownerClause };
+  return { year, ...ownerClause };
+}
+
+export function formatKpiModuleScopeLabel(gudangId: number, gudangIds?: number[]): string {
+  if (gudangId > 0) return `Gudang ${gudangId}`;
+  if (gudangIds && gudangIds.length > 0) return `Gudang ${gudangIds.join(', ')}`;
+  return 'Semua Gudang';
+}
+
+export type KpiModuleLinkKey =
+  | 'change_batch'
+  | 'setl_timeliness'
+  | 'wip_supply'
+  | 'pick_stage'
+  | 'material_quality';
+
+export interface KpiStoredSlowMovingPlan {
+  owner: string;
+  year: number;
+  gudangId: number;
+  baselinePrevYearDecKg: number | null;
+  monthlyPlanKgJson: string;
+  linkedAssessmentId: string | null;
+  updatedBy: string;
+}
+
+export interface KpiStoredModuleLink {
+  owner: string;
+  moduleKey: KpiModuleLinkKey;
+  year: number;
+  gudangId: number;
+  linkedAssessmentId: string | null;
+  updatedBy: string;
+}
+
+type PrismaLike = Prisma.TransactionClient | typeof prisma;
+
+function normalizeOwnerKey(owner: string): string {
+  return owner.trim().toLowerCase();
+}
+
+export function kpiSlowMovingPlanKey(owner: string, year: number, gudangId: number): string {
+  return `kpi_sm_plan:${normalizeOwnerKey(owner)}:${year}:${gudangId}`;
+}
+
+export function kpiModuleLinkKey(
+  owner: string,
+  moduleKey: KpiModuleLinkKey,
+  year: number,
+  gudangId: number
+): string {
+  return `kpi_mod_link:${normalizeOwnerKey(owner)}:${moduleKey}:${year}:${gudangId}`;
+}
+
+export async function getKpiSlowMovingPlanForOwner(
+  client: PrismaLike,
+  params: { owner: string; year: number; gudangId: number }
+): Promise<KpiStoredSlowMovingPlan | null> {
+  const owner = params.owner.trim();
+  if (!owner) return null;
+  const key = kpiSlowMovingPlanKey(owner, params.year, params.gudangId);
+  const settingRow = await client.systemSetting.findUnique({ where: { key } });
+  if (settingRow?.value) {
+    const parsed = safeJsonParse<Partial<KpiStoredSlowMovingPlan> | null>(settingRow.value, null);
+    if (parsed && typeof parsed.monthlyPlanKgJson === 'string') {
+      return {
+        owner: parsed.owner || owner,
+        year: parsed.year ?? params.year,
+        gudangId: parsed.gudangId ?? params.gudangId,
+        baselinePrevYearDecKg: parsed.baselinePrevYearDecKg ?? null,
+        monthlyPlanKgJson: parsed.monthlyPlanKgJson,
+        linkedAssessmentId: parsed.linkedAssessmentId ?? null,
+        updatedBy: parsed.updatedBy || owner,
+      };
+    }
+  }
+
+  if ('kpiSlowMovingPlan' in client && client.kpiSlowMovingPlan) {
+    const legacy = await client.kpiSlowMovingPlan.findUnique({
+      where: { year_gudangId: { year: params.year, gudangId: params.gudangId } },
+    });
+    if (
+      legacy &&
+      normalizeOwnerKey(legacy.updatedBy ?? '') === normalizeOwnerKey(owner)
+    ) {
+      return {
+        owner: legacy.updatedBy || owner,
+        year: legacy.year,
+        gudangId: legacy.gudangId,
+        baselinePrevYearDecKg: legacy.baselinePrevYearDecKg,
+        monthlyPlanKgJson: legacy.monthlyPlanKgJson,
+        linkedAssessmentId: legacy.linkedAssessmentId,
+        updatedBy: legacy.updatedBy || owner,
+      };
+    }
+  }
+  return null;
+}
+
+export async function saveKpiSlowMovingPlanForOwnerTx(
+  tx: PrismaLike,
+  params: {
+    owner: string;
+    year: number;
+    gudangId: number;
+    baselinePrevYearDecKg: number | null;
+    monthlyPlanKgJson: string;
+    linkedAssessmentId: string | null;
+    updatedBy: string;
+  }
+): Promise<KpiStoredSlowMovingPlan> {
+  const payload: KpiStoredSlowMovingPlan = {
+    owner: params.owner.trim(),
+    year: params.year,
+    gudangId: params.gudangId,
+    baselinePrevYearDecKg: params.baselinePrevYearDecKg,
+    monthlyPlanKgJson: params.monthlyPlanKgJson,
+    linkedAssessmentId: params.linkedAssessmentId,
+    updatedBy: params.updatedBy,
+  };
+  const key = kpiSlowMovingPlanKey(payload.owner, params.year, params.gudangId);
+  await tx.systemSetting.upsert({
+    where: { key },
+    update: { value: JSON.stringify(payload) },
+    create: { key, value: JSON.stringify(payload) },
+  });
+  return payload;
+}
+
+export async function listKpiSlowMovingPlansForOwnerTx(
+  tx: PrismaLike,
+  params: { owner: string; year: number }
+): Promise<KpiStoredSlowMovingPlan[]> {
+  const owner = params.owner.trim();
+  if (!owner) return [];
+  const prefix = `kpi_sm_plan:${normalizeOwnerKey(owner)}:${params.year}:`;
+  const [settingRows, legacyRows] = await Promise.all([
+    tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } }),
+    'kpiSlowMovingPlan' in tx && tx.kpiSlowMovingPlan
+      ? tx.kpiSlowMovingPlan.findMany({
+          where: { year: params.year, linkedAssessmentId: { not: null } },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const byGudang = new Map<number, KpiStoredSlowMovingPlan>();
+  for (const sr of settingRows) {
+    const parsed = safeJsonParse<Partial<KpiStoredSlowMovingPlan> | null>(sr.value, null);
+    if (!parsed || typeof parsed.gudangId !== 'number') continue;
+    byGudang.set(parsed.gudangId, {
+      owner: parsed.owner || owner,
+      year: parsed.year ?? params.year,
+      gudangId: parsed.gudangId,
+      baselinePrevYearDecKg: parsed.baselinePrevYearDecKg ?? null,
+      monthlyPlanKgJson: parsed.monthlyPlanKgJson ?? '{}',
+      linkedAssessmentId: parsed.linkedAssessmentId ?? null,
+      updatedBy: parsed.updatedBy || owner,
+    });
+  }
+
+  for (const lr of legacyRows) {
+    if (normalizeOwnerKey(lr.updatedBy ?? '') !== normalizeOwnerKey(owner)) continue;
+    if (byGudang.has(lr.gudangId)) continue;
+    byGudang.set(lr.gudangId, {
+      owner: lr.updatedBy || owner,
+      year: lr.year,
+      gudangId: lr.gudangId,
+      baselinePrevYearDecKg: lr.baselinePrevYearDecKg,
+      monthlyPlanKgJson: lr.monthlyPlanKgJson,
+      linkedAssessmentId: lr.linkedAssessmentId,
+      updatedBy: lr.updatedBy || owner,
+    });
+  }
+
+  return Array.from(byGudang.values());
+}
+
+export async function getKpiModuleLinkForOwner(
+  client: PrismaLike,
+  params: { owner: string; moduleKey: KpiModuleLinkKey; year: number; gudangId: number }
+): Promise<KpiStoredModuleLink | null> {
+  const owner = params.owner.trim();
+  if (!owner) return null;
+  const key = kpiModuleLinkKey(owner, params.moduleKey, params.year, params.gudangId);
+  const settingRow = await client.systemSetting.findUnique({ where: { key } });
+  if (settingRow?.value) {
+    const parsed = safeJsonParse<Partial<KpiStoredModuleLink> | null>(settingRow.value, null);
+    if (parsed) {
+      return {
+        owner: parsed.owner || owner,
+        moduleKey: parsed.moduleKey ?? params.moduleKey,
+        year: parsed.year ?? params.year,
+        gudangId: parsed.gudangId ?? params.gudangId,
+        linkedAssessmentId: parsed.linkedAssessmentId ?? null,
+        updatedBy: parsed.updatedBy || owner,
+      };
+    }
+  }
+
+  if ('kpiModuleLink' in client && client.kpiModuleLink) {
+    const legacy = await client.kpiModuleLink.findUnique({
+      where: {
+        moduleKey_year_gudangId: {
+          moduleKey: params.moduleKey,
+          year: params.year,
+          gudangId: params.gudangId,
+        },
+      },
+    });
+    if (
+      legacy &&
+      normalizeOwnerKey(legacy.updatedBy ?? '') === normalizeOwnerKey(owner)
+    ) {
+      return {
+        owner: legacy.updatedBy || owner,
+        moduleKey: params.moduleKey,
+        year: legacy.year,
+        gudangId: legacy.gudangId,
+        linkedAssessmentId: legacy.linkedAssessmentId,
+        updatedBy: legacy.updatedBy || owner,
+      };
+    }
+  }
+  return null;
+}
+
+export async function saveKpiModuleLinkForOwnerTx(
+  tx: PrismaLike,
+  params: {
+    owner: string;
+    moduleKey: KpiModuleLinkKey;
+    year: number;
+    gudangId: number;
+    linkedAssessmentId: string | null;
+    updatedBy: string;
+  }
+): Promise<KpiStoredModuleLink> {
+  const payload: KpiStoredModuleLink = {
+    owner: params.owner.trim(),
+    moduleKey: params.moduleKey,
+    year: params.year,
+    gudangId: params.gudangId,
+    linkedAssessmentId: params.linkedAssessmentId,
+    updatedBy: params.updatedBy,
+  };
+  const key = kpiModuleLinkKey(payload.owner, params.moduleKey, params.year, params.gudangId);
+  await tx.systemSetting.upsert({
+    where: { key },
+    update: { value: JSON.stringify(payload) },
+    create: { key, value: JSON.stringify(payload) },
+  });
+  return payload;
+}
+
+export async function listKpiModuleLinksForOwnerTx(
+  tx: PrismaLike,
+  params: { owner: string; moduleKey: KpiModuleLinkKey; year: number }
+): Promise<KpiStoredModuleLink[]> {
+  const owner = params.owner.trim();
+  if (!owner) return [];
+  const prefix = `kpi_mod_link:${normalizeOwnerKey(owner)}:${params.moduleKey}:${params.year}:`;
+  const [settingRows, legacyRows] = await Promise.all([
+    tx.systemSetting.findMany({ where: { key: { startsWith: prefix } } }),
+    'kpiModuleLink' in tx && tx.kpiModuleLink
+      ? tx.kpiModuleLink.findMany({
+          where: {
+            moduleKey: params.moduleKey,
+            year: params.year,
+            linkedAssessmentId: { not: null },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const byGudang = new Map<number, KpiStoredModuleLink>();
+  for (const sr of settingRows) {
+    const parsed = safeJsonParse<Partial<KpiStoredModuleLink> | null>(sr.value, null);
+    if (!parsed || typeof parsed.gudangId !== 'number') continue;
+    byGudang.set(parsed.gudangId, {
+      owner: parsed.owner || owner,
+      moduleKey: params.moduleKey,
+      year: parsed.year ?? params.year,
+      gudangId: parsed.gudangId,
+      linkedAssessmentId: parsed.linkedAssessmentId ?? null,
+      updatedBy: parsed.updatedBy || owner,
+    });
+  }
+
+  for (const lr of legacyRows) {
+    if (normalizeOwnerKey(lr.updatedBy ?? '') !== normalizeOwnerKey(owner)) continue;
+    if (byGudang.has(lr.gudangId)) continue;
+    byGudang.set(lr.gudangId, {
+      owner: lr.updatedBy || owner,
+      moduleKey: params.moduleKey,
+      year: lr.year,
+      gudangId: lr.gudangId,
+      linkedAssessmentId: lr.linkedAssessmentId,
+      updatedBy: lr.updatedBy || owner,
+    });
+  }
+
+  return Array.from(byGudang.values());
+}
+
+export async function listAllKpiModuleLinksForYearsTx(
+  tx: PrismaLike,
+  params: { moduleKey: KpiModuleLinkKey; years: number[] }
+): Promise<{ owner: string; year: number; gudangId: number; linkedAssessmentId: string }[]> {
+  if (params.years.length === 0) return [];
+  const yearSet = new Set(params.years);
+  const [settingRows, legacyRows] = await Promise.all([
+    tx.systemSetting.findMany({ where: { key: { startsWith: 'kpi_mod_link:' } } }),
+    'kpiModuleLink' in tx && tx.kpiModuleLink
+      ? tx.kpiModuleLink.findMany({
+          where: {
+            moduleKey: params.moduleKey,
+            year: { in: params.years },
+            linkedAssessmentId: { not: null },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const combined = new Map<
+    string,
+    { owner: string; year: number; gudangId: number; linkedAssessmentId: string }
+  >();
+
+  for (const sr of settingRows) {
+    const parsed = safeJsonParse<Partial<KpiStoredModuleLink> | null>(sr.value, null);
+    if (
+      !parsed ||
+      parsed.moduleKey !== params.moduleKey ||
+      typeof parsed.year !== 'number' ||
+      !yearSet.has(parsed.year) ||
+      typeof parsed.gudangId !== 'number' ||
+      !parsed.linkedAssessmentId ||
+      !parsed.owner
+    ) {
+      continue;
+    }
+    const dedupKey = `${normalizeOwnerKey(parsed.owner)}:${parsed.year}:${parsed.gudangId}`;
+    combined.set(dedupKey, {
+      owner: parsed.owner,
+      year: parsed.year,
+      gudangId: parsed.gudangId,
+      linkedAssessmentId: parsed.linkedAssessmentId,
+    });
+  }
+
+  for (const lr of legacyRows) {
+    if (!lr.linkedAssessmentId) continue;
+    const owner = (lr.updatedBy || 'admin').trim();
+    const dedupKey = `${normalizeOwnerKey(owner)}:${lr.year}:${lr.gudangId}`;
+    if (combined.has(dedupKey)) continue;
+    combined.set(dedupKey, {
+      owner,
+      year: lr.year,
+      gudangId: lr.gudangId,
+      linkedAssessmentId: lr.linkedAssessmentId,
+    });
+  }
+
+  return Array.from(combined.values());
+}
+
+export async function listKpiAvailableOwners(ctx: UserContext): Promise<string[]> {
+  const scope = resolveKpiAccessScope(ctx);
+  if (!scope.isGlobal) return [];
+
+  const ownerSet = new Set<string>();
+  const add = (val: string | null | undefined) => {
+    const clean = (val ?? '').trim();
+    if (clean) ownerSet.add(clean);
+  };
+
+  add(ctx.username);
+
+  const queries: Promise<void>[] = [
+    prisma.kpiAssessment
+      .findMany({ select: { createdBy: true }, distinct: ['createdBy'] })
+      .then((rows) => rows.forEach((r) => add(r.createdBy)))
+      .catch(() => {}),
+    prisma.kpiUploadLog
+      .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+      .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+      .catch(() => {}),
+  ];
+
+  if ('kpiSlowMovingRecord' in prisma && prisma.kpiSlowMovingRecord) {
+    queries.push(
+      prisma.kpiSlowMovingRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+  if ('kpiSetlRecord' in prisma && prisma.kpiSetlRecord) {
+    queries.push(
+      prisma.kpiSetlRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+  if ('kpiDowntimeSupplyRecord' in prisma && prisma.kpiDowntimeSupplyRecord) {
+    queries.push(
+      prisma.kpiDowntimeSupplyRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+  if ('kpiChangeBatchRecord' in prisma && prisma.kpiChangeBatchRecord) {
+    queries.push(
+      prisma.kpiChangeBatchRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+  if ('kpiPickStageRecord' in prisma && prisma.kpiPickStageRecord) {
+    queries.push(
+      prisma.kpiPickStageRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+  if ('kpiMaterialQualityRecord' in prisma && prisma.kpiMaterialQualityRecord) {
+    queries.push(
+      prisma.kpiMaterialQualityRecord
+        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
+        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
+        .catch(() => {})
+    );
+  }
+
+  await Promise.all(queries);
+
+  const others = Array.from(ownerSet)
+    .filter((name) => name !== ctx.username)
+    .sort((a, b) => a.localeCompare(b, 'id'));
+
+  return ctx.username ? [ctx.username, ...others] : others;
+}
+
+export async function resolveKpiModuleSyncTarget(
+  ctx: UserContext,
+  bodyGudangId: unknown,
+  linkedAssessmentId: string | null | undefined,
+  requestedOwner?: string | null
+): Promise<{ gudangId: number; linkedAssessmentId: string | null; owner: string }> {
+  const scope = resolveKpiAccessScope(ctx);
+  let validatedAssessmentId: string | null = null;
+  let assessmentGudangId: number | null = null;
+  let assessmentCreatedBy: string | null = null;
+
+  if (linkedAssessmentId) {
+    const assessment = await prisma.kpiAssessment.findUnique({
+      where: { id: linkedAssessmentId },
+      select: { id: true, gudangId: true, createdBy: true },
+    });
+    if (!assessment) {
+      throw new ApiError(404, 'Scorecard KPI tujuan tidak ditemukan');
+    }
+    assertKpiAssessmentAccess(ctx, assessment);
+    validatedAssessmentId = assessment.id;
+    assessmentGudangId = assessment.gudangId;
+    assessmentCreatedBy = assessment.createdBy;
+  }
+
+  const reqGudang =
+    typeof bodyGudangId === 'number' && Number.isInteger(bodyGudangId)
+      ? bodyGudangId
+      : 0;
+
+  if (scope.isGlobal) {
+    const cleanRequestedOwner = (requestedOwner ?? '').trim();
+    const resolvedOwner =
+      assessmentCreatedBy?.trim() ||
+      (cleanRequestedOwner && cleanRequestedOwner !== KPI_OWNER_ALL
+        ? cleanRequestedOwner
+        : ctx.username);
+    return {
+      gudangId: reqGudang >= 0 && reqGudang <= 14 ? reqGudang : 0,
+      linkedAssessmentId: validatedAssessmentId,
+      owner: resolvedOwner,
+    };
+  }
+
+  const owner = ctx.username;
+  const allowed = scope.allowedGudangs ?? [];
+  if (allowed.length === 0) {
+    throw new ApiError(
+      403,
+      'Forbidden: akun Anda belum terikat ke gudang PIC untuk menyinkronkan data modul.'
+    );
+  }
+
+  if (reqGudang > 0) {
+    if (!allowed.includes(reqGudang)) {
+      throw new ApiError(
+        403,
+        `Forbidden: target gudang di luar cakupan akses Anda (Gudang ${allowed.join(', ')})`
+      );
+    }
+    return { gudangId: reqGudang, linkedAssessmentId: validatedAssessmentId, owner };
+  }
+
+  if (assessmentGudangId && allowed.includes(assessmentGudangId)) {
+    return { gudangId: assessmentGudangId, linkedAssessmentId: validatedAssessmentId, owner };
+  }
+
+  if (allowed.length === 1) {
+    return { gudangId: allowed[0], linkedAssessmentId: validatedAssessmentId, owner };
+  }
+
+  throw new ApiError(
+    400,
+    `Pilih gudang spesifik (${allowed.map((g) => `Gudang ${g}`).join(' / ')}) sebelum melakukan sinkronisasi atau menyimpan rencana.`
+  );
+}
+
+export async function handleKpiModuleSyncRequest(
+  req: NextRequest,
+  moduleKey: KpiModuleLinkKey,
+  syncFn: (
+    tx: Prisma.TransactionClient,
+    args: { year: number; gudangId: number; assessmentId: string; ownerUsername?: string }
+  ) => Promise<SerializedKpiAssessment | null>
+): Promise<NextResponse> {
+  const ctx = await requireUserContext();
+  if (ctx instanceof NextResponse) return ctx;
+
+  const permErr = requirePermission(ctx, 'kpi');
+  if (permErr) return permErr;
+
+  try {
+    const body = (await req.json()) as {
+      year: number;
+      gudangId?: number;
+      linkedAssessmentId?: string | null;
+      owner?: string | null;
+    };
+
+    if (!body.year || !Number.isInteger(body.year) || body.year < 2020) {
+      throw new ApiError(400, 'Tahun wajib valid');
+    }
+
+    const { gudangId, linkedAssessmentId, owner } = await resolveKpiModuleSyncTarget(
+      ctx,
+      body.gudangId,
+      body.linkedAssessmentId,
+      body.owner
+    );
+
+    const syncedAssessment = await prisma.$transaction(async (tx) => {
+      await saveKpiModuleLinkForOwnerTx(tx, {
+        owner,
+        moduleKey,
+        year: body.year,
+        gudangId,
+        linkedAssessmentId,
+        updatedBy: ctx.username,
+      });
+
+      if (!linkedAssessmentId) return null;
+      return syncFn(tx, {
+        year: body.year,
+        gudangId,
+        assessmentId: linkedAssessmentId,
+        ownerUsername: owner,
+      });
+    });
+
+    return NextResponse.json({ ok: true, syncedAssessment });
+  } catch (err) {
+    return respondError(err);
+  }
+}
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function ensureDefaultKpiTemplate() {
+  const existing = await prisma.kpiTemplate.findFirst({
+    orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+  });
+  if (existing) return existing;
+
+  return prisma.kpiTemplate.create({
+    data: {
+      ...DEFAULT_KPI_TEMPLATE_META,
+      gradeScaleJson: JSON.stringify(DEFAULT_KPI_GRADE_SCALE),
+      indicatorsJson: JSON.stringify(DEFAULT_KPI_INDICATORS),
+      signOffJson: JSON.stringify(DEFAULT_KPI_SIGNOFF),
+      createdBy: 'system',
+    },
+  });
+}
+
+export function serializeKpiTemplate(row: {
+  id: string;
+  code: string;
+  name: string;
+  formNo: string;
+  revision: string;
+  division: string;
+  department: string;
+  jabatan: string;
+  description: string | null;
+  isDefault: boolean;
+  gradeScaleJson: string;
+  indicatorsJson: string;
+  signOffJson: string | null;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}): SerializedKpiTemplate {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    formNo: row.formNo,
+    revision: row.revision,
+    division: row.division,
+    department: row.department,
+    jabatan: row.jabatan,
+    description: row.description,
+    isDefault: row.isDefault,
+    gradeScale: safeJsonParse<KpiGradeThreshold[]>(row.gradeScaleJson, DEFAULT_KPI_GRADE_SCALE),
+    indicators: safeJsonParse<KpiIndicatorRule[]>(row.indicatorsJson, DEFAULT_KPI_INDICATORS),
+    signOff: normalizeKpiSignOff(
+      safeJsonParse<KpiSignOffConfig>(row.signOffJson, DEFAULT_KPI_SIGNOFF)
+    ),
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function serializeKpiAssessment(row: {
+  id: string;
+  templateId: string | null;
+  periode: number;
+  employeeName: string;
+  absentNo: string;
+  jabatan: string;
+  division: string;
+  department: string;
+  gudangId: number | null;
+  formNo: string;
+  revision: string;
+  sourceType: string;
+  sourceFileName: string | null;
+  indicatorsJson: string;
+  gradeScaleJson: string;
+  signOffJson: string | null;
+  avgScore: number;
+  finalGrade: string;
+  activeMonths: number;
+  monthlySummaryJson: string;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  entries: {
+    indicatorCode: string;
+    month: number;
+    numerator: number | null;
+    denominator: number | null;
+    achievementPct: number | null;
+    tier: string | null;
+    tierScore: number | null;
+    points: number | null;
+    notes: string | null;
+  }[];
+}): SerializedKpiAssessment {
+  const indicators = safeJsonParse<KpiIndicatorRule[]>(row.indicatorsJson, DEFAULT_KPI_INDICATORS);
+  const gradeScale = safeJsonParse<KpiGradeThreshold[]>(row.gradeScaleJson, DEFAULT_KPI_GRADE_SCALE);
+  const entries: KpiComputedEntry[] = row.entries.map((e) => ({
+    indicatorCode: e.indicatorCode,
+    month: e.month,
+    numerator: e.numerator,
+    denominator: e.denominator,
+    achievementPct: e.achievementPct,
+    tier: (e.tier as KpiTierName | null) ?? null,
+    tierScore: (e.tierScore as KpiTierScore | null) ?? null,
+    points: e.points,
+    notes: e.notes,
+  }));
+  const recomputed = computeAssessmentSummary(indicators, entries, gradeScale);
+
+  return {
+    id: row.id,
+    templateId: row.templateId,
+    periode: row.periode,
+    employeeName: row.employeeName,
+    absentNo: row.absentNo,
+    jabatan: row.jabatan,
+    division: row.division,
+    department: row.department,
+    gudangId: row.gudangId,
+    formNo: row.formNo,
+    revision: row.revision,
+    sourceType: row.sourceType,
+    sourceFileName: row.sourceFileName,
+    indicators,
+    gradeScale,
+    signOff: normalizeKpiSignOff(
+      safeJsonParse<KpiSignOffConfig>(row.signOffJson, DEFAULT_KPI_SIGNOFF)
+    ),
+    avgScore: recomputed.avgScore,
+    finalGrade: recomputed.finalGrade,
+    activeMonths: recomputed.activeMonths,
+    monthlySummary: recomputed.monthlySummary,
+    entries,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export interface UpsertAssessmentParams {
+  templateId?: string | null;
+  employeeName: string;
+  absentNo: string;
+  periode: number;
+  division: string;
+  department: string;
+  jabatan: string;
+  gudangId?: number | null;
+  formNo: string;
+  revision: string;
+  sourceType: string;
+  sourceFileName?: string | null;
+  indicators: KpiIndicatorRule[];
+  gradeScale: KpiGradeThreshold[];
+  signOff: KpiSignOffConfig;
+  entries: KpiMonthlyEntryInput[];
+  mode: 'merge' | 'replace';
+  createdBy: string;
+  restrictCreatedBy?: string;
+}
+
+function normAbsentKey(s: string): string {
+  return s.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function normTextKey(s: string): string {
+  return s.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export async function findMatchingAssessment(
+  tx: Prisma.TransactionClient,
+  absentNo: string,
+  employeeName: string,
+  periode: number,
+  department: string,
+  gudangId?: number | null,
+  restrictCreatedBy?: string
+) {
+  const cleanAbsKey = normAbsentKey(absentNo);
+  const cleanNameKey = normTextKey(employeeName);
+  const cleanDeptKey = normTextKey(department);
+
+  const candidates = await tx.kpiAssessment.findMany({
+    where: restrictCreatedBy
+      ? { periode, createdBy: restrictCreatedBy, gudangId: gudangId ?? null }
+      : { periode },
+    include: { entries: true },
+  });
+
+  const targetGudang = gudangId ?? null;
+  const scopedCandidates =
+    targetGudang !== null
+      ? candidates.filter((a) => a.gudangId === targetGudang)
+      : candidates;
+
+  if (cleanAbsKey) {
+    const byAbsent = scopedCandidates.find(
+      (a) =>
+        normAbsentKey(a.absentNo) === cleanAbsKey &&
+        normTextKey(a.department) === cleanDeptKey
+    );
+    if (byAbsent) return byAbsent;
+  }
+
+  const nameMatches = scopedCandidates.filter(
+    (a) =>
+      normTextKey(a.employeeName) === cleanNameKey &&
+      normTextKey(a.department) === cleanDeptKey
+  );
+  if (nameMatches.length === 0) return null;
+
+  if (targetGudang !== null) {
+    return nameMatches.find((a) => a.gudangId === targetGudang) ?? null;
+  }
+
+  return nameMatches.find((a) => a.gudangId === null) ?? nameMatches[0];
+}
+
+export async function deleteKpiRecordsScopedTx<T>(params: {
+  rows: T[];
+  mode: 'by_date' | 'by_month';
+  dateField: 'postDate' | 'tanggal' | 'occDate' | null;
+  getDate?: (row: T) => string;
+  getYear: (row: T) => number;
+  getMonth: (row: T) => number;
+  getGudangId: (row: T) => number | null;
+  uploadedBy?: string;
+  deleteWhere: (where: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const {
+    rows,
+    mode,
+    dateField,
+    getDate,
+    getYear,
+    getMonth,
+    getGudangId,
+    uploadedBy,
+    deleteWhere,
+  } = params;
+  const ownerFilter = uploadedBy ? { uploadedBy } : {};
+
+  if (mode === 'by_month' || !dateField || !getDate) {
+    const periodGudangPairs = new Map<
+      string,
+      { year: number; month: number; gudangId: number | null }
+    >();
+    for (const r of rows) {
+      const year = getYear(r);
+      const month = getMonth(r);
+      const gudangId = getGudangId(r);
+      const key = `${year}:${month}:${gudangId ?? 'null'}`;
+      if (!periodGudangPairs.has(key)) {
+        periodGudangPairs.set(key, { year, month, gudangId });
+      }
+    }
+    for (const pair of periodGudangPairs.values()) {
+      await deleteWhere({
+        year: pair.year,
+        month: pair.month,
+        gudangId: pair.gudangId,
+        ...ownerFilter,
+      });
+    }
+    return;
+  }
+
+  const datesByGudang = new Map<number | null, Set<string>>();
+  for (const r of rows) {
+    const gId = getGudangId(r);
+    let set = datesByGudang.get(gId);
+    if (!set) {
+      set = new Set<string>();
+      datesByGudang.set(gId, set);
+    }
+    set.add(getDate(r));
+  }
+
+  for (const [gudangId, dateSet] of datesByGudang.entries()) {
+    const dates = Array.from(dateSet);
+    for (let i = 0; i < dates.length; i += 200) {
+      await deleteWhere({
+        [dateField]: { in: dates.slice(i, i + 200) },
+        gudangId,
+        ...ownerFilter,
+      });
+    }
+  }
+}
+
+export async function syncModuleAssessmentsAfterImportTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    rows: { year: number; gudangId: number | null }[];
+    moduleKey: KpiModuleLinkKey | 'slow_moving';
+    notePrefix: string;
+    ownerUsername: string;
+    allowedGudangs?: number[] | null;
+    syncFn: (
+      tx: Prisma.TransactionClient,
+      args: { year: number; gudangId: number; assessmentId: string; ownerUsername?: string }
+    ) => Promise<SerializedKpiAssessment | null>;
+  }
+): Promise<string[]> {
+  const { rows, moduleKey, notePrefix, ownerUsername, allowedGudangs, syncFn } = params;
+  const affectedGudangsByYear = new Map<number, Set<number>>();
+  for (const r of rows) {
+    let set = affectedGudangsByYear.get(r.year);
+    if (!set) {
+      set = new Set<number>();
+      affectedGudangsByYear.set(r.year, set);
+    }
+    if (typeof r.gudangId === 'number' && r.gudangId > 0) {
+      set.add(r.gudangId);
+    }
+  }
+
+  const syncedNames: string[] = [];
+
+  for (const [yr, affectedGudangs] of affectedGudangsByYear.entries()) {
+    const syncedAssessmentIds = new Set<string>();
+    const links =
+      moduleKey === 'slow_moving'
+        ? await listKpiSlowMovingPlansForOwnerTx(tx, { owner: ownerUsername, year: yr })
+        : await listKpiModuleLinksForOwnerTx(tx, {
+            owner: ownerUsername,
+            moduleKey,
+            year: yr,
+          });
+
+    for (const link of links) {
+      if (!link.linkedAssessmentId) continue;
+      if (allowedGudangs) {
+        if (link.gudangId <= 0 || !allowedGudangs.includes(link.gudangId)) continue;
+      }
+      if (link.gudangId > 0 && !affectedGudangs.has(link.gudangId)) continue;
+      syncedAssessmentIds.add(link.linkedAssessmentId);
+      const res = await syncFn(tx, {
+        year: yr,
+        gudangId: link.gudangId,
+        assessmentId: link.linkedAssessmentId,
+        ownerUsername,
+      });
+      if (res) syncedNames.push(res.employeeName);
+    }
+
+    const extraAssessments = await tx.kpiAssessment.findMany({
+      where: { periode: yr, createdBy: ownerUsername },
+      select: {
+        id: true,
+        gudangId: true,
+        entries: {
+          where: { notes: { startsWith: notePrefix } },
+          select: { id: true },
+          take: 1,
+        },
+      },
+    });
+
+    for (const a of extraAssessments) {
+      if (syncedAssessmentIds.has(a.id) || a.entries.length === 0) continue;
+      const scopeGudang = a.gudangId ?? 0;
+      if (allowedGudangs) {
+        if (scopeGudang <= 0 || !allowedGudangs.includes(scopeGudang)) continue;
+      }
+      if (scopeGudang !== 0 && !affectedGudangs.has(scopeGudang)) continue;
+
+      syncedAssessmentIds.add(a.id);
+      const res = await syncFn(tx, {
+        year: yr,
+        gudangId: scopeGudang,
+        assessmentId: a.id,
+        ownerUsername,
+      });
+      if (res) syncedNames.push(res.employeeName);
+    }
+  }
+
+  return Array.from(new Set(syncedNames));
+}
+
+export async function upsertKpiAssessmentTx(
+  tx: Prisma.TransactionClient,
+  params: UpsertAssessmentParams
+) {
+  const existing = await findMatchingAssessment(
+    tx,
+    params.absentNo,
+    params.employeeName,
+    params.periode,
+    params.department,
+    params.gudangId ?? null,
+    params.restrictCreatedBy
+  );
+
+  const indicatorByCode = new Map(params.indicators.map((ind) => [ind.code, ind]));
+
+  // Merge or replace entries
+  const mergedInputMap = new Map<string, KpiMonthlyEntryInput>();
+  if (existing && params.mode === 'merge') {
+    for (const old of existing.entries) {
+      mergedInputMap.set(`${old.indicatorCode}:${old.month}`, {
+        indicatorCode: old.indicatorCode,
+        month: old.month,
+        numerator: old.numerator,
+        denominator: old.denominator,
+        achievementPct: old.achievementPct,
+        notes: old.notes,
+      });
+    }
+  }
+
+  for (const incoming of params.entries) {
+    if (!indicatorByCode.has(incoming.indicatorCode)) continue;
+    if (incoming.month < 1 || incoming.month > 12) continue;
+    mergedInputMap.set(`${incoming.indicatorCode}:${incoming.month}`, incoming);
+  }
+
+  const computedEntries: KpiComputedEntry[] = [];
+  for (const input of mergedInputMap.values()) {
+    const ind = indicatorByCode.get(input.indicatorCode);
+    if (!ind) continue;
+    const evaluated = evaluateKpiEntry(input, ind);
+    if (evaluated.achievementPct !== null) {
+      computedEntries.push(evaluated);
+    }
+  }
+
+  const summary = computeAssessmentSummary(
+    params.indicators,
+    computedEntries,
+    params.gradeScale
+  );
+
+  let assessmentId: string;
+  if (existing) {
+    await tx.kpiAssessment.update({
+      where: { id: existing.id },
+      data: {
+        templateId: params.templateId ?? existing.templateId,
+        employeeName: params.employeeName.trim(),
+        absentNo: params.absentNo.trim(),
+        jabatan: params.jabatan,
+        division: params.division,
+        department: params.department,
+        gudangId: params.gudangId ?? existing.gudangId,
+        formNo: params.formNo,
+        revision: params.revision,
+        sourceType: params.sourceType,
+        sourceFileName: params.sourceFileName ?? existing.sourceFileName,
+        indicatorsJson: JSON.stringify(params.indicators),
+        gradeScaleJson: JSON.stringify(params.gradeScale),
+        signOffJson: JSON.stringify(params.signOff),
+        avgScore: summary.avgScore,
+        finalGrade: summary.finalGrade,
+        activeMonths: summary.activeMonths,
+        monthlySummaryJson: JSON.stringify(summary.monthlySummary),
+      },
+    });
+    assessmentId = existing.id;
+    await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId } });
+  } else {
+    const created = await tx.kpiAssessment.create({
+      data: {
+        templateId: params.templateId ?? null,
+        periode: params.periode,
+        employeeName: params.employeeName.trim(),
+        absentNo: params.absentNo.trim(),
+        jabatan: params.jabatan,
+        division: params.division,
+        department: params.department,
+        gudangId: params.gudangId ?? null,
+        formNo: params.formNo,
+        revision: params.revision,
+        sourceType: params.sourceType,
+        sourceFileName: params.sourceFileName ?? null,
+        indicatorsJson: JSON.stringify(params.indicators),
+        gradeScaleJson: JSON.stringify(params.gradeScale),
+        signOffJson: JSON.stringify(params.signOff),
+        avgScore: summary.avgScore,
+        finalGrade: summary.finalGrade,
+        activeMonths: summary.activeMonths,
+        monthlySummaryJson: JSON.stringify(summary.monthlySummary),
+        createdBy: params.createdBy,
+      },
+    });
+    assessmentId = created.id;
+  }
+
+  if (computedEntries.length > 0) {
+    await tx.kpiMonthlyEntry.createMany({
+      data: computedEntries.map((ce) => ({
+        assessmentId,
+        indicatorCode: ce.indicatorCode,
+        month: ce.month,
+        numerator: ce.numerator,
+        denominator: ce.denominator,
+        achievementPct: ce.achievementPct,
+        tier: ce.tier,
+        tierScore: ce.tierScore,
+        points: ce.points,
+        notes: ce.notes,
+      })),
+    });
+  }
+
+  const saved = await tx.kpiAssessment.findUniqueOrThrow({
+    where: { id: assessmentId },
+    include: { entries: { orderBy: [{ month: 'asc' }] } },
+  });
+
+  return {
+    assessment: serializeKpiAssessment(saved),
+    entriesWritten: computedEntries.length,
+    wasUpdated: Boolean(existing),
+  };
+}

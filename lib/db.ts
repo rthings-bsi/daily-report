@@ -108,7 +108,20 @@ function createPrismaClient(): PrismaClient {
 const existingPrisma = globalForPrisma.prisma;
 const isStale =
   existingPrisma &&
-  (!("roleConfig" in existingPrisma) || !("systemSetting" in existingPrisma));
+  (!("roleConfig" in existingPrisma) ||
+    !("systemSetting" in existingPrisma) ||
+    !("deliveryRecord" in existingPrisma) ||
+    !("kpiTemplate" in existingPrisma) ||
+    !("kpiAssessment" in existingPrisma) ||
+    !("kpiSlowMovingRecord" in existingPrisma) ||
+    !("kpiSlowMovingPlan" in existingPrisma) ||
+    !("kpiSetlRecord" in existingPrisma) ||
+    !("kpiModuleLink" in existingPrisma) ||
+    !("kpiMachineMaster" in existingPrisma) ||
+    !("kpiDowntimeSupplyRecord" in existingPrisma) ||
+    !("kpiChangeBatchRecord" in existingPrisma) ||
+    !("kpiPickStageRecord" in existingPrisma) ||
+    !("kpiEmployee" in existingPrisma));
 
 export const prisma =
   (existingPrisma && !isStale ? existingPrisma : undefined) ??

@@ -23,12 +23,22 @@ import {
   AlertTriangle,
   Power,
   KeyRound,
+  Users,
+  ChevronRight,
+  Warehouse,
+  ArrowRightLeft,
+  Boxes,
+  Lock,
+  UserCog,
+  ShieldCheck,
 } from 'lucide-react';
 import type { SapMovementType, MovementGroup } from '@/lib/sap-mapping';
 import { MOVEMENT_TYPES, MVT_STORAGE_KEY, saveCustomMovementTypes, loadDisabledMvtCodes, saveDisabledMvtCodes, loadCustomWcNames, saveCustomWcNames, loadDisabledWcCodes, saveDisabledWcCodes } from '@/lib/sap-mapping';
 import { PageHeader } from '@/components/PageHeader';
 import { SettingsModal } from '@/components/SettingsModal';
+import { MasterKaryawanModalContent } from '@/components/settings/MasterKaryawanModalContent';
 import { loadSlocExitMap, saveSlocExitMap, getGudangPrefix, loadPenampunganSlocs, savePenampunganSlocs } from '@/lib/gudang';
+import { cn } from '@/lib/utils';
 import {
   AI_PROVIDER_DEFAULTS,
   type AiHealthStatus,
@@ -72,7 +82,7 @@ export default function SettingsPage() {
   const userGudangId = session?.user?.gudangId;
 
 
-  const [activeModal, setActiveModal] = useState<'capacity' | 'mvt' | 'wc' | 'sloc_exit' | 'penampungan' | 'password' | 'ai' | null>(null);
+  const [activeModal, setActiveModal] = useState<'capacity' | 'mvt' | 'wc' | 'sloc_exit' | 'penampungan' | 'password' | 'ai' | 'employees' | null>(null);
 
   // ─── Admin AI Settings & Health Monitor state ───
   const [aiConfig, setAiConfig] = useState<PublicAiSettings | null>(null);
@@ -140,6 +150,7 @@ export default function SettingsPage() {
     setWcNames(loadCustomWcNames());
     setWcDisabled(loadDisabledWcCodes());
     setSlocExitMap(loadSlocExitMap());
+    setPenampunganSlocs(loadPenampunganSlocs());
   }, []);
 
   const syncAiFormFromConfig = (cfg: PublicAiSettings) => {
@@ -246,33 +257,33 @@ export default function SettingsPage() {
     if (aiChecking) {
       return {
         label: 'Mengecek Koneksi...',
-        pillClass: 'bg-blue-50 text-blue-600 border-blue-200',
-        dotClass: 'bg-blue-500 animate-ping',
-        bannerClass: 'bg-blue-50/70 border-blue-200 text-blue-900',
+        pillClass: 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)] border-[var(--neu-accent-border)]',
+        dotClass: 'bg-[var(--neu-accent)] animate-ping',
+        bannerClass: 'bg-[var(--neu-accent-soft)] border-[var(--neu-accent-border)] text-[var(--neu-text)]',
       };
     }
     if (aiConfig && !aiConfig.enabled) {
       return {
         label: 'Dinonaktifkan',
-        pillClass: 'bg-amber-50 text-amber-700 border-amber-200',
-        dotClass: 'bg-amber-500',
-        bannerClass: 'bg-amber-50/80 border-amber-200 text-amber-900',
+        pillClass: 'bg-[var(--neu-amber-soft)] text-[var(--neu-amber)] border-[var(--neu-amber)]/25',
+        dotClass: 'bg-[var(--neu-amber-bar)]',
+        bannerClass: 'bg-[var(--neu-amber-soft)] border-[var(--neu-amber)]/25 text-[var(--neu-text)]',
       };
     }
     if (!aiHealth) {
       return {
         label: aiLoading ? 'Memuat...' : 'Belum Dicek',
-        pillClass: 'bg-slate-100 text-slate-600 border-slate-200',
-        dotClass: 'bg-slate-400',
-        bannerClass: 'bg-slate-50 border-slate-200 text-slate-700',
+        pillClass: 'neu-inset-sm text-[var(--neu-text-muted)] border-transparent',
+        dotClass: 'bg-[var(--neu-text-muted)]',
+        bannerClass: 'neu-inset-sm border-transparent text-[var(--neu-text-secondary)]',
       };
     }
     if (aiHealth.ok) {
       return {
         label: aiHealth.latencyMs !== null ? `Online · ${aiHealth.latencyMs} ms` : 'Online',
-        pillClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        dotClass: 'bg-emerald-500',
-        bannerClass: 'bg-emerald-50/80 border-emerald-200 text-emerald-900',
+        pillClass: 'bg-[var(--neu-green-soft)] text-[var(--neu-green)] border-[var(--neu-green)]/25',
+        dotClass: 'bg-[var(--neu-green-bar)]',
+        bannerClass: 'bg-[var(--neu-green-soft)] border-[var(--neu-green)]/25 text-[var(--neu-text)]',
       };
     }
     const statusLabelMap: Record<string, string> = {
@@ -286,9 +297,9 @@ export default function SettingsPage() {
     };
     return {
       label: statusLabelMap[aiHealth.status] || 'API Mati / Error',
-      pillClass: 'bg-rose-50 text-rose-700 border-rose-200',
-      dotClass: 'bg-rose-500',
-      bannerClass: 'bg-rose-50/80 border-rose-200 text-rose-900',
+      pillClass: 'bg-[var(--neu-red-soft)] text-[var(--neu-red)] border-[var(--neu-red)]/25',
+      dotClass: 'bg-[var(--neu-red-bar)]',
+      bannerClass: 'bg-[var(--neu-red-soft)] border-[var(--neu-red)]/25 text-[var(--neu-text)]',
     };
   };
 
@@ -317,8 +328,8 @@ export default function SettingsPage() {
       // Trigger saved notification
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
-    } catch (e: any) {
-      setPasswordError(e.message);
+    } catch (e: unknown) {
+      setPasswordError(e instanceof Error ? e.message : 'Gagal mengubah password');
     } finally {
       setSavingPassword(false);
     }
@@ -497,7 +508,7 @@ export default function SettingsPage() {
       const data = await dataRes.json();
       const codes = new Set<string>();
       let hasEmpty = false;
-      (data.movements || []).forEach((m: any) => {
+      (data.movements || []).forEach((m: { workCenter?: string | null }) => {
         if (m.workCenter) {
           codes.add(m.workCenter);
         } else {
@@ -526,244 +537,391 @@ export default function SettingsPage() {
 
   const allMvts = { ...MOVEMENT_TYPES, ...customMvts };
 
+  const customCapCount = GUDANG_LIST.filter(g => {
+    const val = parseFloat(capacities[g]);
+    return !isNaN(val) && val !== (DEFAULT_CAPACITIES[g] ?? 0);
+  }).length;
+
+  const exitSlocCount = Object.entries(slocExitMap)
+    .filter(([gid]) => isAdmin || Number(gid) === userGudangId)
+    .reduce((acc, [, codes]) => acc + codes.length, 0);
+
+  const penampunganCount = penampunganSlocs.filter(
+    code => isAdmin || !userGudangId || code.startsWith(getGudangPrefix(userGudangId))
+  ).length;
+
+  const mvtCount = Object.keys(allMvts).length;
+  const wcCustomCount = Object.keys(wcNames).length;
+
+  interface SettingRowItem {
+    key: string;
+    title: string;
+    desc: string;
+    icon: React.ElementType;
+    iconColor: string;
+    show: boolean;
+    adminOnly?: boolean;
+    badge?: string;
+    onClick: () => void;
+  }
+
+  const warehouseSettings: SettingRowItem[] = [
+    {
+      key: 'capacity',
+      title: 'Kapasitas Gudang',
+      desc: 'Tonase kapasitas per gudang untuk analisis utilisasi',
+      icon: Warehouse,
+      iconColor: 'text-[var(--neu-accent)]',
+      show: true,
+      badge: customCapCount > 0 ? `${customCapCount} custom` : '14 gudang',
+      onClick: () => setActiveModal('capacity'),
+    },
+    {
+      key: 'mvt',
+      title: 'Movement Type',
+      desc: 'Mapping kode movement SAP (101, 261, 311, dll)',
+      icon: History,
+      iconColor: 'text-[var(--neu-purple)]',
+      show: isAdmin,
+      adminOnly: true,
+      badge: `${mvtCount} MVT${disabledCodes.size > 0 ? ` · ${disabledCodes.size} off` : ''}`,
+      onClick: () => setActiveModal('mvt'),
+    },
+    {
+      key: 'wc',
+      title: 'Work Center',
+      desc: 'Nama tampilan dan visibilitas transaksi work center',
+      icon: Factory,
+      iconColor: 'text-[var(--neu-green)]',
+      show: isAdmin,
+      adminOnly: true,
+      badge: `${wcCustomCount > 0 ? `${wcCustomCount} custom` : 'Auto'}${wcDisabled.size > 0 ? ` · ${wcDisabled.size} off` : ''}`,
+      onClick: () => {
+        setActiveModal('wc');
+        fetchWcFromData();
+      },
+    },
+    {
+      key: 'sloc_exit',
+      title: 'SLOC Exit',
+      desc: 'Target TF antar gudang yang dihitung sebagai TF Sloc In',
+      icon: ArrowRightLeft,
+      iconColor: 'text-[var(--neu-amber)]',
+      show: true,
+      badge: `${exitSlocCount} SLOC`,
+      onClick: () => {
+        setActiveModal('sloc_exit');
+        if (!isAdmin && userGudangId) setSlocExitGudang(userGudangId);
+      },
+    },
+    {
+      key: 'penampungan',
+      title: 'SLOC Penampungan',
+      desc: 'Penandaan khusus stok penampungan di dashboard',
+      icon: Boxes,
+      iconColor: 'text-[var(--neu-purple)]',
+      show: true,
+      badge: `${penampunganCount} SLOC`,
+      onClick: () => {
+        setActiveModal('penampungan');
+        setPenampunganSlocs(loadPenampunganSlocs());
+      },
+    },
+  ];
+
+  const accessAndSystemSettings: SettingRowItem[] = [
+    {
+      key: 'employees',
+      title: 'Master Karyawan',
+      desc: 'Daftar karyawan KPI per area & gudang penempatan',
+      icon: Users,
+      iconColor: 'text-[var(--neu-accent)]',
+      show: true,
+      onClick: () => setActiveModal('employees'),
+    },
+    {
+      key: 'admin-users',
+      title: 'Manajemen User',
+      desc: 'Kelola akun login, password & penugasan gudang',
+      icon: UserCog,
+      iconColor: 'text-[var(--neu-accent)]',
+      show: isAdmin,
+      adminOnly: true,
+      onClick: () => router.push('/admin/users'),
+    },
+    {
+      key: 'admin-roles',
+      title: 'Konfigurasi Role',
+      desc: 'Peran sistem, matriks hak akses & cakupan gudang',
+      icon: ShieldCheck,
+      iconColor: 'text-[var(--neu-red)]',
+      show: isAdmin,
+      adminOnly: true,
+      onClick: () => router.push('/admin/roles'),
+    },
+    {
+      key: 'password',
+      title: 'Ganti Password',
+      desc: 'Perbarui kata sandi akun Anda',
+      icon: Lock,
+      iconColor: 'text-[var(--neu-text-secondary)]',
+      show: true,
+      onClick: () => {
+        setActiveModal('password');
+        setPasswordError('');
+        setNewPassword('');
+      },
+    },
+  ];
+
   if (status === 'loading') {
     return (
-      <div className="min-h-screen bg-slate-50/50 flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-blue-600/20 border-t-blue-600 rounded-full animate-spin" />
+      <div className="min-h-screen bg-[var(--neu-bg)] flex items-center justify-center">
+        <div className="w-8 h-8 border-4 border-[var(--neu-accent-soft)] border-t-[var(--neu-accent)] rounded-full animate-spin" />
       </div>
     );
   }
 
   if (status === 'unauthenticated') return null;
 
+  const renderSettingRow = (item: SettingRowItem) => {
+    const RowIcon = item.icon;
+    return (
+      <button
+        key={item.key}
+        type="button"
+        onClick={item.onClick}
+        className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--neu-row-hover)] transition-colors group cursor-pointer"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={cn(
+              'w-9 h-9 rounded-xl neu-icon-inset flex items-center justify-center shrink-0 transition-transform group-hover:scale-105',
+              item.iconColor
+            )}
+          >
+            <RowIcon size={16} strokeWidth={2.1} />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-[13.5px] font-bold text-[var(--neu-text)] tracking-tight truncate">
+                {item.title}
+              </span>
+              {item.adminOnly && (
+                <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md neu-inset-sm text-[var(--neu-accent)] shrink-0">
+                  Admin
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--neu-text-muted)] font-medium truncate mt-0.5">
+              {item.desc}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {item.badge && (
+            <span className="hidden sm:inline-flex font-mono text-[10.5px] font-semibold px-2.5 py-0.5 rounded-lg neu-inset-sm text-[var(--neu-text-secondary)]">
+              {item.badge}
+            </span>
+          )}
+          <ChevronRight
+            size={15}
+            className="text-[var(--neu-text-muted)] opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:text-[var(--neu-accent)] transition-all"
+          />
+        </div>
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50/50 selection:bg-blue-200">
+    <div className="min-h-screen bg-[var(--neu-bg)] text-[var(--neu-text)] pb-14 transition-colors">
       <PageHeader icon={SettingsIcon} title="Settings" subtitle="Konfigurasi sistem gudang">
         {saved && (
-          <span className="h-8 hidden sm:inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold text-emerald-600 bg-emerald-50 rounded-lg">
+          <span className="neu-inset-sm h-8 inline-flex items-center gap-1.5 px-3 text-[11px] font-bold text-[var(--neu-green)] rounded-xl">
             <CheckCircle size={12} strokeWidth={2.5} /> Tersimpan
           </span>
         )}
-        <button
-          onClick={handleReset}
-          className="h-8 inline-flex items-center gap-1.5 px-3 text-xs font-medium text-slate-600 bg-white/80 border border-slate-200 rounded-lg hover:bg-white hover:border-slate-300 transition-all duration-200"
-        >
-          <RotateCcw size={13} /> Reset
-        </button>
-        <button
-          onClick={handleSave}
-          className="h-8 inline-flex items-center gap-1.5 px-3 text-xs font-medium text-white bg-gradient-to-b from-blue-500 to-blue-600 rounded-lg hover:from-blue-400 hover:to-blue-500 shadow-sm shadow-blue-200 transition-all duration-200"
-        >
-          <Save size={13} /> Simpan
-        </button>
       </PageHeader>
 
-      <div className="max-w-[1700px] mx-auto px-5 py-5">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
+      <main className="max-w-[1400px] mx-auto px-3 sm:px-6 pt-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          {/* Group 1: Gudang & SAP Mapping */}
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ease: easeOut }}
-            onClick={() => setActiveModal('capacity')}
-            className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-blue-300 transition-all group"
+            className="neu-card overflow-hidden"
           >
-            <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-              <SettingsIcon size={18} className="text-white" />
+            <div className="px-4 sm:px-5 py-3 border-b border-[var(--neu-divider)] flex items-center justify-between">
+              <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                Gudang &amp; Mapping SAP
+              </span>
+              <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)]">
+                {warehouseSettings.filter(i => i.show).length} menu
+              </span>
             </div>
-            <h3 className="text-sm font-bold text-slate-900 mb-1">Kapasitas Gudang</h3>
-            <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-              Atur kapasitas tonase per gudang. Digunakan di halaman Analytics untuk analisis utilisasi.
-            </p>
-          </motion.div>
+            <div className="divide-y divide-[var(--neu-divider)]">
+              {warehouseSettings.filter(i => i.show).map(renderSettingRow)}
+            </div>
+          </motion.section>
 
-          {isAdmin && (
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ ease: easeOut, delay: 0.05 }}
-              onClick={() => setActiveModal('mvt')}
-              className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-purple-300 transition-all group"
-            >
-              <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-                <History size={18} className="text-white" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900 mb-1">Movement Type</h3>
-              <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-                Atur mapping kode movement SAP (101, 261, 311, dll). Tambah, edit, atau nonaktifkan MVT.
-              </p>
-            </motion.div>
-          )}
-
-          {isAdmin && (
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ ease: easeOut, delay: 0.1 }}
-              onClick={() => { setActiveModal('wc'); fetchWcFromData(); }}
-              className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-emerald-300 transition-all group"
-            >
-              <div className="w-10 h-10 bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-                <Factory size={18} className="text-white" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900 mb-1">Work Center</h3>
-              <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-                Atur nama tampilan dan status work center. Nonaktifkan WC untuk menyembunyikan transaksinya.
-              </p>
-            </motion.div>
-          )}
-
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
+          {/* Group 2: SDM, Akses & Sistem */}
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ ease: easeOut, delay: 0.15 }}
-            onClick={() => { setActiveModal('sloc_exit'); if (!isAdmin && userGudangId) setSlocExitGudang(userGudangId); }}
-            className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-amber-300 transition-all group"
+            transition={{ ease: easeOut, delay: 0.05 }}
+            className="neu-card overflow-hidden"
           >
-            <div className="w-10 h-10 bg-gradient-to-br from-amber-500 to-amber-600 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-              <SettingsIcon size={18} className="text-white" />
+            <div className="px-4 sm:px-5 py-3 border-b border-[var(--neu-divider)] flex items-center justify-between">
+              <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                SDM, Akses &amp; Sistem
+              </span>
+              <span className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)]">
+                {accessAndSystemSettings.filter(i => i.show).length + (isAdmin ? 1 : 0)} menu
+              </span>
             </div>
-            <h3 className="text-sm font-bold text-slate-900 mb-1">SLOC Exit</h3>
-            <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-              Atur kode SLOC Exit. TF dari gudang lain ke SLOC Exit akan dihitung sebagai TF Sloc In.
-            </p>
-          </motion.div>
+            <div className="divide-y divide-[var(--neu-divider)]">
+              {accessAndSystemSettings.filter(i => i.show).map(renderSettingRow)}
 
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ease: easeOut, delay: 0.2 }}
-            onClick={() => { setActiveModal('penampungan'); setPenampunganSlocs(loadPenampunganSlocs()); }}
-            className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-purple-300 transition-all group"
-          >
-            <div className="w-10 h-10 bg-gradient-to-br from-purple-500 to-purple-600 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-              <Pen size={18} className="text-white" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900 mb-1">SLOC Penampungan</h3>
-            <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-              Atur SLOC Penampungan. Stok di SLOC ini akan ditandai secara khusus di dashboard.
-            </p>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ease: easeOut, delay: 0.25 }}
-            onClick={() => { setActiveModal('password'); setPasswordError(''); setNewPassword(''); }}
-            className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-slate-400 transition-all group"
-          >
-            <div className="w-10 h-10 bg-gradient-to-br from-slate-600 to-slate-700 rounded-xl flex items-center justify-center mb-4 shadow-sm group-hover:scale-110 transition-transform">
-              <SettingsIcon size={18} className="text-white" />
-            </div>
-            <h3 className="text-sm font-bold text-slate-900 mb-1">Ganti Password</h3>
-            <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-              Ubah password untuk akun Anda.
-            </p>
-          </motion.div>
-
-          {isAdmin && (
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ ease: easeOut, delay: 0.3 }}
-              onClick={() => {
-                setAiError('');
-                setAiApiKey('');
-                if (aiConfig) syncAiFormFromConfig(aiConfig);
-                setActiveModal('ai');
-              }}
-              className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 cursor-pointer hover:shadow-md hover:border-cyan-300 transition-all group flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2 mb-4">
-                  <div className="w-10 h-10 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-xl flex items-center justify-center shadow-sm group-hover:scale-110 transition-transform shrink-0">
-                    <Bot size={18} className="text-white" />
-                  </div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border ${aiStatusMeta.pillClass}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${aiStatusMeta.dotClass}`} />
-                    {aiStatusMeta.label}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-sm font-bold text-slate-900">API AI (Eko)</h3>
-                  <span className="text-[9.5px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200">
-                    Admin
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 font-medium leading-relaxed">
-                  Kelola provider, API key &amp; pantau apakah server AI aktif atau mati ({aiConfig ? `${AI_PROVIDER_DEFAULTS[aiConfig.provider].label} · ${aiConfig.model}` : 'Groq Cloud'}).
-                </p>
-                {aiHealth && !aiHealth.ok && (
-                  <p className="mt-2 text-[10.5px] font-medium text-rose-600 line-clamp-2">
-                    {aiHealth.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                <span className="text-[10px] text-slate-400 font-medium truncate">
-                  {aiHealth?.checkedAt
-                    ? `Dicek ${new Date(aiHealth.checkedAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB`
-                    : 'Klik untuk atur & tes'}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleTestAi(false);
+              {isAdmin && (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setAiError('');
+                    setAiApiKey('');
+                    if (aiConfig) syncAiFormFromConfig(aiConfig);
+                    setActiveModal('ai');
                   }}
-                  disabled={aiChecking}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10.5px] font-bold text-cyan-700 bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setAiError('');
+                      setAiApiKey('');
+                      if (aiConfig) syncAiFormFromConfig(aiConfig);
+                      setActiveModal('ai');
+                    }
+                  }}
+                  className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--neu-row-hover)] transition-colors group cursor-pointer"
                 >
-                  <RefreshCw size={11} className={aiChecking ? 'animate-spin' : ''} />
-                  {aiChecking ? 'Cek...' : 'Cek Status'}
-                </button>
-              </div>
-            </motion.div>
-          )}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center shrink-0 transition-transform group-hover:scale-105">
+                      <Bot size={16} strokeWidth={2.1} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13.5px] font-bold text-[var(--neu-text)] tracking-tight truncate">
+                          API AI (Eko)
+                        </span>
+                        <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md neu-inset-sm text-[var(--neu-accent)] shrink-0">
+                          Admin
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[var(--neu-text-muted)] font-medium truncate mt-0.5">
+                        {aiConfig
+                          ? `${AI_PROVIDER_DEFAULTS[aiConfig.provider].label} · ${aiConfig.model}`
+                          : 'Groq Cloud'}
+                        {aiHealth?.checkedAt
+                          ? ` · ${new Date(aiHealth.checkedAt).toLocaleTimeString('id-ID', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })} WIB`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={cn(
+                        'hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold border',
+                        aiStatusMeta.pillClass
+                      )}
+                    >
+                      <span className={cn('w-1.5 h-1.5 rounded-full', aiStatusMeta.dotClass)} />
+                      {aiStatusMeta.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation();
+                        handleTestAi(false);
+                      }}
+                      disabled={aiChecking}
+                      title="Cek status server AI"
+                      aria-label="Cek status server AI"
+                      className="neu-btn w-7 h-7 rounded-lg inline-flex items-center justify-center text-[var(--neu-accent)] cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw size={12} className={aiChecking ? 'animate-spin' : ''} />
+                    </button>
+                    <ChevronRight
+                      size={15}
+                      className="text-[var(--neu-text-muted)] opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:text-[var(--neu-accent)] transition-all"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.section>
         </div>
 
         {/* ─── Modal: Kapasitas Gudang ─── */}
         <SettingsModal
           open={activeModal === 'capacity'}
           onClose={() => setActiveModal(null)}
+          eyebrow="Analytics & Utilisasi"
           title="Kapasitas Gudang"
           subtitle="Atur kapasitas tonase per gudang (ton)"
+          maxWidthClass="max-w-2xl"
         >
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-100">
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Gudang</th>
-                  <th className="text-right px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Kapasitas (T)</th>
-                  <th className="text-right px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Default (T)</th>
-                  <th className="text-right px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Status</th>
+                <tr className="bg-[var(--neu-inset-bg)]/70 border-b border-[var(--neu-divider)]">
+                  <th className="text-left px-5 py-2.5 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Gudang
+                  </th>
+                  <th className="text-right px-5 py-2.5 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Kapasitas (T)
+                  </th>
+                  <th className="text-right px-5 py-2.5 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Default (T)
+                  </th>
+                  <th className="text-right px-5 py-2.5 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Status
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {GUDANG_LIST.filter(g => isAdmin || g === `Gudang ${userGudangId}`).map((g, i) => {
+              <tbody className="divide-y divide-[var(--neu-divider)]">
+                {GUDANG_LIST.filter(g => isAdmin || g === `Gudang ${userGudangId}`).map(g => {
                   const val = parseFloat(capacities[g]);
                   const defaultVal = DEFAULT_CAPACITIES[g] ?? 0;
                   const isCustom = !isNaN(val) && val !== defaultVal;
                   return (
-                    <tr key={g} className={`border-b border-slate-50 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
-                      <td className="px-6 py-3 font-semibold text-slate-800">{g}</td>
-                      <td className="px-6 py-3 text-right">
+                    <tr key={g} className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                      <td className="px-5 py-2 font-semibold text-[var(--neu-text)] text-[13px]">{g}</td>
+                      <td className="px-5 py-2 text-right">
                         <input
                           type="number"
                           value={capacities[g] ?? ''}
                           onChange={e => setCapacities(prev => ({ ...prev, [g]: e.target.value }))}
                           placeholder={String(defaultVal || '')}
-                          className="w-28 text-right text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                          className="neu-input w-24 text-right text-[13px] font-mono font-bold rounded-xl px-3 py-1 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </td>
-                      <td className="px-6 py-3 text-right text-slate-400 font-medium">{defaultVal}</td>
-                      <td className="px-6 py-3 text-right">
+                      <td className="px-5 py-2 text-right font-mono text-xs text-[var(--neu-text-muted)] font-medium">
+                        {defaultVal}
+                      </td>
+                      <td className="px-5 py-2 text-right">
                         {isCustom ? (
-                          <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider bg-blue-50 px-2 py-0.5 rounded-full">Custom</span>
+                          <span className="text-[10px] font-bold text-[var(--neu-accent)] uppercase tracking-wider bg-[var(--neu-accent-soft)] px-2.5 py-0.5 rounded-full">
+                            Custom
+                          </span>
                         ) : (
-                          <span className="text-[10px] font-medium text-slate-400">Default</span>
+                          <span className="text-[10px] font-medium text-[var(--neu-text-muted)]">
+                            Default
+                          </span>
                         )}
                       </td>
                     </tr>
@@ -772,20 +930,23 @@ export default function SettingsPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between">
-            <p className="text-[11px] text-slate-400 font-medium">
-              Kapasitas akan digunakan di halaman <span className="font-semibold text-slate-500">Analytics</span>
+          <div className="px-5 py-3.5 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[11px] text-[var(--neu-text-muted)] font-medium">
+              Kapasitas akan digunakan di halaman{' '}
+              <span className="font-semibold text-[var(--neu-text-secondary)]">Analytics</span>
             </p>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={handleReset}
-                className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-100 transition-colors flex items-center gap-1.5"
+                className="neu-btn text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 cursor-pointer"
               >
                 <RotateCcw size={12} /> Reset ke Default
               </button>
               <button
+                type="button"
                 onClick={handleSave}
-                className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-4 py-1.5 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm"
+                className="neu-btn-primary text-xs font-semibold rounded-xl px-4 py-1.5 flex items-center gap-1.5 cursor-pointer"
               >
                 <Save size={12} /> Simpan Semua
               </button>
@@ -796,57 +957,72 @@ export default function SettingsPage() {
         {/* ─── Modal: Movement Type ─── */}
         <SettingsModal
           open={activeModal === 'mvt'}
-          onClose={() => { setActiveModal(null); resetForm(); }}
+          onClose={() => {
+            setActiveModal(null);
+            resetForm();
+          }}
+          eyebrow="Mapping SAP"
           title="Movement Type Settings"
           subtitle="Atur mapping movement type SAP (digunakan saat parsing Excel)"
+          maxWidthClass="max-w-4xl"
         >
-          <div className="flex items-center justify-end gap-2 px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+          <div className="flex items-center justify-end gap-2 px-6 py-3 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
             {mvtSaved && (
               <motion.span
                 initial={{ opacity: 0, x: -8 }}
                 animate={{ opacity: 1, x: 0 }}
-                className="text-xs font-semibold text-emerald-600 flex items-center gap-1"
+                className="text-xs font-semibold text-[var(--neu-green)] flex items-center gap-1"
               >
                 <CheckCircle size={12} /> Tersimpan
               </motion.span>
             )}
             <button
-              onClick={() => { resetForm(); setShowForm(true); }}
-              className="text-xs font-semibold text-white bg-emerald-600 rounded-lg px-3 py-1.5 hover:bg-emerald-700 transition-colors flex items-center gap-1.5 shadow-sm"
+              type="button"
+              onClick={() => {
+                resetForm();
+                setShowForm(true);
+              }}
+              className="neu-btn-primary text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 cursor-pointer"
             >
               <Plus size={12} /> Add MVT
             </button>
           </div>
 
           {showForm && (
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/80">
+            <div className="px-6 py-4 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/50">
               <div className="flex items-end gap-3 flex-wrap">
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Code</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Code
+                  </label>
                   <input
                     type="text"
                     value={formCode}
                     onChange={e => setFormCode(e.target.value)}
                     placeholder="e.g. 999"
-                    className="w-20 text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all uppercase"
+                    className="neu-input w-20 text-sm font-mono font-semibold rounded-xl px-3 py-1.5 uppercase"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Description</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Description
+                  </label>
                   <input
                     type="text"
                     value={formDesc}
                     onChange={e => setFormDesc(e.target.value)}
                     placeholder="Movement description"
-                    className="w-48 text-sm bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all"
+                    className="neu-input w-48 text-sm rounded-xl px-3 py-1.5"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Group</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Group
+                  </label>
                   <select
                     value={formGroup}
                     onChange={e => setFormGroup(e.target.value as MovementGroup)}
-                    className="text-sm bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all"
+                    className="neu-input text-sm rounded-xl px-3 py-1.5 cursor-pointer"
                   >
                     <option value="Masuk">Masuk</option>
                     <option value="Keluar">Keluar</option>
@@ -854,25 +1030,29 @@ export default function SettingsPage() {
                   </select>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Color</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Color
+                  </label>
                   <input
                     type="color"
                     value={formColor}
                     onChange={e => setFormColor(e.target.value)}
-                    className="w-10 h-8 border border-slate-200 rounded-lg cursor-pointer"
+                    className="neu-input w-10 h-8 rounded-xl p-0.5 cursor-pointer"
                   />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={editCode ? handleUpdateMvt : handleAddMvt}
                     disabled={!formCode.trim() || !formDesc.trim()}
-                    className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-3 py-1.5 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="neu-btn-primary text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Save size={12} /> {editCode ? 'Update' : 'Simpan'}
                   </button>
                   <button
+                    type="button"
                     onClick={resetForm}
-                    className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-100 transition-colors flex items-center gap-1.5"
+                    className="neu-btn text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 cursor-pointer"
                   >
                     <X size={12} /> Batal
                   </button>
@@ -884,71 +1064,112 @@ export default function SettingsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-100">
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Code</th>
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Description</th>
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Group</th>
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Color</th>
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Status</th>
-                  <th className="text-center px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Active</th>
-                  <th className="text-right px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Actions</th>
+                <tr className="bg-[var(--neu-inset-bg)]/70 border-b border-[var(--neu-divider)]">
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Code
+                  </th>
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Description
+                  </th>
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Group
+                  </th>
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Color
+                  </th>
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Status
+                  </th>
+                  <th className="text-center px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Active
+                  </th>
+                  <th className="text-right px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {Object.entries(allMvts).map(([code, mvt], i) => {
+              <tbody className="divide-y divide-[var(--neu-divider)]">
+                {Object.entries(allMvts).map(([code, mvt]) => {
                   const isCustom = code in customMvts;
                   const isDefault = code in MOVEMENT_TYPES;
                   return (
-                    <tr key={code} className={`border-b border-slate-50 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
-                      <td className="px-6 py-3 font-mono font-bold text-slate-800">{code}</td>
-                      <td className="px-6 py-3 text-slate-700">{mvt.description}</td>
+                    <tr key={code} className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                      <td className="px-6 py-3 font-mono font-bold text-[var(--neu-text)]">
+                        {code}
+                      </td>
+                      <td className="px-6 py-3 text-[var(--neu-text-secondary)]">
+                        {mvt.description}
+                      </td>
                       <td className="px-6 py-3">
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                          mvt.group === 'Masuk' ? 'bg-green-50 text-green-700' :
-                          mvt.group === 'Keluar' ? 'bg-red-50 text-red-700' :
-                          'bg-purple-50 text-purple-700'
-                        }`}>
+                        <span
+                          className={cn(
+                            'text-[11px] font-bold px-2.5 py-0.5 rounded-full',
+                            mvt.group === 'Masuk'
+                              ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]'
+                              : mvt.group === 'Keluar'
+                                ? 'bg-[var(--neu-red-soft)] text-[var(--neu-red)]'
+                                : 'bg-[var(--neu-purple-soft)] text-[var(--neu-purple)]'
+                          )}
+                        >
                           {mvt.group}
                         </span>
                       </td>
                       <td className="px-6 py-3">
                         <div className="flex items-center gap-2">
-                          <div className="w-5 h-5 rounded-full border border-slate-200" style={{ backgroundColor: mvt.color }} />
-                          <span className="text-[11px] text-slate-400 font-mono">{mvt.color}</span>
+                          <div
+                            className="w-5 h-5 rounded-full border border-[var(--neu-divider)]"
+                            style={{ backgroundColor: mvt.color }}
+                          />
+                          <span className="text-[11px] text-[var(--neu-text-muted)] font-mono">
+                            {mvt.color}
+                          </span>
                         </div>
                       </td>
                       <td className="px-6 py-3">
                         {isDefault ? (
-                          <span className="text-[10px] font-medium text-slate-400">Default</span>
+                          <span className="text-[10px] font-medium text-[var(--neu-text-muted)]">
+                            Default
+                          </span>
                         ) : (
-                          <span className="text-[10px] font-bold text-blue-600 uppercase tracking-wider bg-blue-50 px-2 py-0.5 rounded-full">Custom</span>
+                          <span className="text-[10px] font-bold text-[var(--neu-accent)] uppercase tracking-wider bg-[var(--neu-accent-soft)] px-2 py-0.5 rounded-full">
+                            Custom
+                          </span>
                         )}
                       </td>
                       <td className="px-6 py-3 text-center">
                         <button
+                          type="button"
                           onClick={() => handleToggleMvt(code)}
-                          className={`w-9 h-5 rounded-full transition-colors relative ${
-                            disabledCodes.has(code) ? 'bg-slate-200' : 'bg-emerald-500'
-                          }`}
+                          className={cn(
+                            'w-9 h-5 rounded-full transition-colors relative cursor-pointer',
+                            disabledCodes.has(code)
+                              ? 'neu-inset-sm'
+                              : 'bg-[var(--neu-green-bar)]'
+                          )}
                         >
-                          <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${
-                            disabledCodes.has(code) ? 'translate-x-0' : 'translate-x-4'
-                          }`} />
+                          <span
+                            className={cn(
+                              'absolute top-0.5 left-0.5 w-4 h-4 bg-white neu-preserve-light rounded-full shadow-sm transition-transform',
+                              disabledCodes.has(code) ? 'translate-x-0' : 'translate-x-4'
+                            )}
+                          />
                         </button>
                       </td>
                       <td className="px-6 py-3 text-right">
                         {isCustom && (
                           <div className="flex items-center justify-end gap-1">
                             <button
+                              type="button"
                               onClick={() => handleEditMvt(code)}
-                              className="text-xs text-slate-400 hover:text-blue-600 p-1 rounded hover:bg-blue-50 transition-colors"
+                              className="text-xs text-[var(--neu-text-muted)] hover:text-[var(--neu-accent)] p-1.5 rounded-lg hover:bg-[var(--neu-accent-soft)] transition-colors cursor-pointer"
                               title="Edit"
                             >
                               <Pen size={12} />
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleDeleteMvt(code)}
-                              className="text-xs text-slate-400 hover:text-red-600 p-1 rounded hover:bg-red-50 transition-colors"
+                              className="text-xs text-[var(--neu-text-muted)] hover:text-[var(--neu-red)] p-1.5 rounded-lg hover:bg-[var(--neu-red-soft)] transition-colors cursor-pointer"
                               title="Delete"
                             >
                               <Trash2 size={12} />
@@ -962,8 +1183,8 @@ export default function SettingsPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-            <p className="text-[11px] text-slate-400 font-medium">
+          <div className="px-6 py-4 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
+            <p className="text-[11px] text-[var(--neu-text-muted)] font-medium">
               Custom MVT akan digunakan saat parsing file Excel. Default MVT tidak bisa dihapus.
             </p>
           </div>
@@ -972,53 +1193,68 @@ export default function SettingsPage() {
         {/* ─── Modal: Work Center ─── */}
         <SettingsModal
           open={activeModal === 'wc'}
-          onClose={() => { setActiveModal(null); resetWcForm(); }}
+          onClose={() => {
+            setActiveModal(null);
+            resetWcForm();
+          }}
+          eyebrow="Master Produksi"
           title="Work Center Settings"
           subtitle="Atur nama tampilan dan status work center"
+          maxWidthClass="max-w-3xl"
         >
-          <div className="flex items-center justify-end px-6 py-3 border-b border-slate-100 bg-slate-50/50">
+          <div className="flex items-center justify-end px-6 py-3 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
             <button
-              onClick={() => { resetWcForm(); setShowWcForm(true); }}
-              className="text-xs font-semibold text-white bg-emerald-600 rounded-lg px-3 py-1.5 hover:bg-emerald-700 transition-colors flex items-center gap-1.5 shadow-sm"
+              type="button"
+              onClick={() => {
+                resetWcForm();
+                setShowWcForm(true);
+              }}
+              className="neu-btn-primary text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 cursor-pointer"
             >
               <Plus size={12} /> Add Work Center
             </button>
           </div>
 
           {showWcForm && (
-            <div className="px-6 py-4 border-b border-slate-100 bg-slate-50/80">
+            <div className="px-6 py-4 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/50">
               <div className="flex items-end gap-3 flex-wrap">
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Code</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Code
+                  </label>
                   <input
                     type="text"
                     value={wcFormCode}
                     onChange={e => setWcFormCode(e.target.value)}
                     placeholder="e.g. XHB12"
-                    className="w-28 text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all uppercase"
+                    className="neu-input w-28 text-sm font-mono font-semibold rounded-xl px-3 py-1.5 uppercase"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Display Name</label>
+                  <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Display Name
+                  </label>
                   <input
                     type="text"
                     value={wcFormName}
                     onChange={e => setWcFormName(e.target.value)}
                     placeholder="Nama work center"
-                    className="w-48 text-sm bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 transition-all"
+                    className="neu-input w-48 text-sm rounded-xl px-3 py-1.5"
                   />
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={editWcCode ? handleUpdateWc : handleAddWc}
                     disabled={!wcFormCode.trim() || !wcFormName.trim()}
-                    className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-3 py-1.5 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="neu-btn-primary text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Save size={12} /> {editWcCode ? 'Update' : 'Simpan'}
                   </button>
                   <button
+                    type="button"
                     onClick={resetWcForm}
-                    className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 rounded-lg px-3 py-1.5 hover:bg-slate-100 transition-colors flex items-center gap-1.5"
+                    className="neu-btn text-xs font-semibold rounded-xl px-3 py-1.5 flex items-center gap-1.5 cursor-pointer"
                   >
                     <X size={12} /> Batal
                   </button>
@@ -1030,70 +1266,92 @@ export default function SettingsPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-slate-100">
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Code</th>
-                  <th className="text-left px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Display Name</th>
-                  <th className="text-center px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Active</th>
-                  <th className="text-right px-6 py-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">Actions</th>
+                <tr className="bg-[var(--neu-inset-bg)]/70 border-b border-[var(--neu-divider)]">
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Code
+                  </th>
+                  <th className="text-left px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Display Name
+                  </th>
+                  <th className="text-center px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Active
+                  </th>
+                  <th className="text-right px-6 py-3 text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[var(--neu-divider)]">
                 {wcLoading ? (
                   <tr>
                     <td colSpan={4} className="px-6 py-10 text-center">
-                      <div className="w-5 h-5 border-2 border-blue-600/20 border-t-blue-600 rounded-full animate-spin mx-auto" />
+                      <div className="w-5 h-5 border-2 border-[var(--neu-accent-soft)] border-t-[var(--neu-accent)] rounded-full animate-spin mx-auto" />
                     </td>
                   </tr>
                 ) : allWcEntries.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-6 py-10 text-center text-sm text-slate-400 font-medium">
+                    <td colSpan={4} className="px-6 py-10 text-center text-sm text-[var(--neu-text-muted)] font-medium">
                       Belum ada data work center. Upload laporan SAP terlebih dahulu.
                     </td>
                   </tr>
                 ) : (
-                  allWcEntries.map(([code, displayName], i) => (
-                    <tr key={code} className={`border-b border-slate-50 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
-                      <td className="px-6 py-3 font-mono font-bold text-slate-800">{code}</td>
+                  allWcEntries.map(([code, displayName]) => (
+                    <tr key={code} className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                      <td className="px-6 py-3 font-mono font-bold text-[var(--neu-text)]">
+                        {code}
+                      </td>
                       <td className="px-6 py-3">
                         <div className="flex items-center gap-2">
-                          <span className="text-slate-700">{displayName}</span>
+                          <span className="text-[var(--neu-text-secondary)]">{displayName}</span>
                           {wcNames[code] && wcNames[code] !== code && (
-                            <span className="text-[10px] text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded font-medium">Custom</span>
+                            <span className="text-[10px] text-[var(--neu-accent)] bg-[var(--neu-accent-soft)] px-2 py-0.5 rounded-full font-bold">
+                              Custom
+                            </span>
                           )}
                         </div>
                       </td>
                       <td className="px-6 py-3 text-center">
                         <button
+                          type="button"
                           onClick={() => handleToggleWc(code)}
-                          className={`w-9 h-5 rounded-full transition-colors relative ${
-                            wcDisabled.has(code) ? 'bg-slate-200' : 'bg-emerald-500'
-                          }`}
+                          className={cn(
+                            'w-9 h-5 rounded-full transition-colors relative cursor-pointer',
+                            wcDisabled.has(code)
+                              ? 'neu-inset-sm'
+                              : 'bg-[var(--neu-green-bar)]'
+                          )}
                         >
-                          <span className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${
-                            wcDisabled.has(code) ? 'translate-x-0' : 'translate-x-4'
-                          }`} />
+                          <span
+                            className={cn(
+                              'absolute top-0.5 left-0.5 w-4 h-4 bg-white neu-preserve-light rounded-full shadow-sm transition-transform',
+                              wcDisabled.has(code) ? 'translate-x-0' : 'translate-x-4'
+                            )}
+                          />
                         </button>
                       </td>
                       <td className="px-6 py-3 text-right">
                         <div className="flex items-center justify-end gap-1">
                           <button
+                            type="button"
                             onClick={() => handleEditWc(code)}
-                            className="text-xs text-slate-400 hover:text-blue-600 p-1 rounded hover:bg-blue-50 transition-colors"
+                            className="text-xs text-[var(--neu-text-muted)] hover:text-[var(--neu-accent)] p-1.5 rounded-lg hover:bg-[var(--neu-accent-soft)] transition-colors cursor-pointer"
                             title="Edit"
                           >
                             <Pen size={12} />
                           </button>
                           <button
+                            type="button"
                             onClick={() => {
                               if (wcNames[code]) {
                                 handleDeleteWc(code);
                               }
                             }}
-                            className={`text-xs p-1 rounded transition-colors ${
+                            className={cn(
+                              'text-xs p-1.5 rounded-lg transition-colors',
                               wcNames[code]
-                                ? 'text-slate-400 hover:text-red-600 hover:bg-red-50'
-                                : 'text-slate-200 cursor-not-allowed'
-                            }`}
+                                ? 'text-[var(--neu-text-muted)] hover:text-[var(--neu-red)] hover:bg-[var(--neu-red-soft)] cursor-pointer'
+                                : 'text-[var(--neu-text-muted)]/35 cursor-not-allowed'
+                            )}
                             title={wcNames[code] ? 'Delete' : 'Default (tidak bisa dihapus)'}
                           >
                             <Trash2 size={12} />
@@ -1106,8 +1364,8 @@ export default function SettingsPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-            <p className="text-[11px] text-slate-400 font-medium">
+          <div className="px-6 py-4 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
+            <p className="text-[11px] text-[var(--neu-text-muted)] font-medium">
               Work center yang dinonaktifkan tidak akan muncul di dashboard dan analytics. Nama tampilan digunakan di seluruh halaman.
             </p>
           </div>
@@ -1117,34 +1375,45 @@ export default function SettingsPage() {
         <SettingsModal
           open={activeModal === 'sloc_exit'}
           onClose={() => setActiveModal(null)}
+          eyebrow="Transfer Antar Gudang"
           title="SLOC Exit Settings"
           subtitle="Atur SLOC Exit per gudang. TF dari gudang lain ke SLOC Exit akan dihitung sebagai TF Sloc In."
+          maxWidthClass="max-w-2xl"
         >
-          <div className="px-6 py-4 border-b border-slate-100">
-            <div className="flex items-end gap-2">
+          <div className="px-6 py-4 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
+            <div className="flex items-end gap-2.5 flex-wrap sm:flex-nowrap">
               <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Gudang</label>
+                <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                  Gudang
+                </label>
                 <select
                   value={slocExitGudang}
                   onChange={e => setSlocExitGudang(Number(e.target.value))}
-                  className="text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 transition-all"
+                  className="neu-input text-sm font-semibold rounded-xl px-3 py-1.5 cursor-pointer"
                 >
-                  {Array.from({ length: 14 }, (_, i) => i + 1).filter(n => isAdmin || n === userGudangId).map(n => (
-                    <option key={n} value={n}>Gudang {n} ({getGudangPrefix(n)}xx)</option>
-                  ))}
+                  {Array.from({ length: 14 }, (_, i) => i + 1)
+                    .filter(n => isAdmin || n === userGudangId)
+                    .map(n => (
+                      <option key={n} value={n}>
+                        Gudang {n} ({getGudangPrefix(n)}xx)
+                      </option>
+                    ))}
                 </select>
               </div>
-              <div className="flex-1 flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Kode SLOC</label>
+              <div className="flex-1 flex flex-col gap-1 min-w-[140px]">
+                <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                  Kode SLOC
+                </label>
                 <input
                   type="text"
                   value={slocExitInput}
                   onChange={e => setSlocExitInput(e.target.value.toUpperCase())}
                   placeholder="e.g. 5M16"
-                  className="w-full text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-100 transition-all uppercase"
+                  className="neu-input w-full text-sm font-mono font-semibold rounded-xl px-3 py-1.5 uppercase"
                 />
               </div>
               <button
+                type="button"
                 onClick={() => {
                   const code = slocExitInput.trim().toUpperCase();
                   if (!code) return;
@@ -1164,7 +1433,7 @@ export default function SettingsPage() {
                   setSlocExitInput('');
                 }}
                 disabled={!slocExitInput.trim()}
-                className="text-xs font-semibold text-white bg-amber-600 rounded-lg px-4 py-1.5 hover:bg-amber-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                className="neu-btn-primary text-xs font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
               >
                 <Plus size={12} /> Tambah
               </button>
@@ -1173,10 +1442,13 @@ export default function SettingsPage() {
 
           <div className="overflow-x-auto">
             {(() => {
-              const gudangList = Object.keys(slocExitMap).map(Number).filter(g => isAdmin || g === userGudangId).sort((a, b) => a - b);
+              const gudangList = Object.keys(slocExitMap)
+                .map(Number)
+                .filter(g => isAdmin || g === userGudangId)
+                .sort((a, b) => a - b);
               if (gudangList.length === 0) {
                 return (
-                  <div className="px-6 py-10 text-center text-sm text-slate-400 font-medium">
+                  <div className="px-6 py-10 text-center text-sm text-[var(--neu-text-muted)] font-medium">
                     Belum ada SLOC Exit. Pilih gudang dan tambahkan kode SLOC.
                   </div>
                 );
@@ -1185,26 +1457,35 @@ export default function SettingsPage() {
                 const codes = slocExitMap[gudang] || [];
                 if (codes.length === 0) return null;
                 return (
-                  <div key={gudang} className="border-b border-slate-50 last:border-b-0">
-                    <div className="px-6 py-2 bg-gradient-to-r from-amber-50 to-transparent flex items-center gap-2">
-                      <div className="w-5 h-5 bg-amber-100 rounded-md flex items-center justify-center">
-                        <span className="text-[9px] font-bold text-amber-700">G{gudang}</span>
-                      </div>
-                      <span className="text-[11px] font-bold text-slate-600">{getGudangPrefix(gudang)}xx</span>
+                  <div key={gudang} className="border-b border-[var(--neu-divider)] last:border-b-0">
+                    <div className="px-6 py-2 bg-[var(--neu-amber-soft)]/50 flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-md bg-[var(--neu-amber-soft)] text-[var(--neu-amber)] font-mono text-[10px] font-bold">
+                        G{gudang}
+                      </span>
+                      <span className="text-[11px] font-bold text-[var(--neu-text-secondary)]">
+                        {getGudangPrefix(gudang)}xx
+                      </span>
                     </div>
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="border-b border-slate-100">
-                          <th className="text-left px-6 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Kode SLOC</th>
-                          <th className="text-right px-6 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Actions</th>
+                        <tr className="bg-[var(--neu-inset-bg)]/45 border-b border-[var(--neu-divider)]">
+                          <th className="text-left px-6 py-2 text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                            Kode SLOC
+                          </th>
+                          <th className="text-right px-6 py-2 text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                            Actions
+                          </th>
                         </tr>
                       </thead>
-                      <tbody>
-                        {codes.map((code, i) => (
-                          <tr key={code} className={`border-b border-slate-50 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
-                            <td className="px-6 py-2.5 font-mono font-bold text-slate-800">{code}</td>
+                      <tbody className="divide-y divide-[var(--neu-divider)]">
+                        {codes.map(code => (
+                          <tr key={code} className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                            <td className="px-6 py-2.5 font-mono font-bold text-[var(--neu-text)]">
+                              {code}
+                            </td>
                             <td className="px-6 py-2.5 text-right">
                               <button
+                                type="button"
                                 onClick={() => {
                                   const current = slocExitMap[gudang] || [];
                                   const updatedCodes = current.filter(c => c !== code);
@@ -1217,7 +1498,7 @@ export default function SettingsPage() {
                                   setSlocExitMap(updated);
                                   saveSlocExitMap(updated);
                                 }}
-                                className="text-xs text-slate-400 hover:text-red-600 p-1 rounded hover:bg-red-50 transition-colors"
+                                className="text-xs text-[var(--neu-text-muted)] hover:text-[var(--neu-red)] p-1.5 rounded-lg hover:bg-[var(--neu-red-soft)] transition-colors cursor-pointer"
                                 title="Hapus"
                               >
                                 <Trash2 size={12} />
@@ -1232,9 +1513,11 @@ export default function SettingsPage() {
               });
             })()}
           </div>
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-            <p className="text-[11px] text-slate-400 font-medium">
-              <strong className="text-slate-500">Cara kerja:</strong> Saat user dari gudang <em>lain</em> melakukan TF (MVT 311) ke SLOC Exit gudang ini, entry positif akan dihitung sebagai <strong className="text-emerald-600">TF Sloc In</strong> dan entry negatif (offset) otomatis disembunyikan.
+          <div className="px-6 py-4 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
+            <p className="text-[11px] text-[var(--neu-text-muted)] font-medium">
+              <strong className="text-[var(--neu-text-secondary)]">Cara kerja:</strong> Saat user dari gudang{' '}
+              <em>lain</em> melakukan TF (MVT 311) ke SLOC Exit gudang ini, entry positif akan dihitung sebagai{' '}
+              <strong className="text-[var(--neu-green)]">TF Sloc In</strong> dan entry negatif (offset) otomatis disembunyikan.
             </p>
           </div>
         </SettingsModal>
@@ -1243,22 +1526,27 @@ export default function SettingsPage() {
         <SettingsModal
           open={activeModal === 'penampungan'}
           onClose={() => setActiveModal(null)}
+          eyebrow="Penandaan Stok"
           title="SLOC Penampungan"
           subtitle="Atur SLOC yang berfungsi sebagai tempat penampungan. Stok di SLOC ini akan ditandai khusus di dashboard."
+          maxWidthClass="max-w-xl"
         >
-          <div className="px-6 py-4 border-b border-slate-100">
-            <div className="flex items-end gap-2">
+          <div className="px-6 py-4 border-b border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35">
+            <div className="flex items-end gap-2.5">
               <div className="flex-1 flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Kode SLOC</label>
+                <label className="text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                  Kode SLOC
+                </label>
                 <input
                   type="text"
                   value={penampunganInput}
                   onChange={e => setPenampunganInput(e.target.value.toUpperCase())}
                   placeholder="e.g. 5M17"
-                  className="w-full text-sm font-semibold bg-white border border-slate-200 rounded-lg px-3 py-1.5 outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-100 transition-all uppercase"
+                  className="neu-input w-full text-sm font-mono font-semibold rounded-xl px-3 py-1.5 uppercase"
                 />
               </div>
               <button
+                type="button"
                 onClick={() => {
                   const code = penampunganInput.trim().toUpperCase();
                   if (!code || penampunganSlocs.includes(code)) return;
@@ -1275,7 +1563,7 @@ export default function SettingsPage() {
                   setPenampunganInput('');
                 }}
                 disabled={!penampunganInput.trim()}
-                className="text-xs font-semibold text-white bg-purple-600 rounded-lg px-4 py-1.5 hover:bg-purple-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+                className="neu-btn-primary text-xs font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
               >
                 <Plus size={12} /> Tambah
               </button>
@@ -1283,75 +1571,106 @@ export default function SettingsPage() {
           </div>
 
           <div className="overflow-x-auto">
-            {penampunganSlocs.filter(code => isAdmin || !userGudangId || code.startsWith(getGudangPrefix(userGudangId))).length === 0 ? (
-              <div className="px-6 py-10 text-center text-sm text-slate-400 font-medium">
+            {penampunganSlocs.filter(
+              code => isAdmin || !userGudangId || code.startsWith(getGudangPrefix(userGudangId))
+            ).length === 0 ? (
+              <div className="px-6 py-10 text-center text-sm text-[var(--neu-text-muted)] font-medium">
                 Belum ada SLOC Penampungan. Tambahkan kode SLOC di atas.
               </div>
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100">
-                    <th className="text-left px-6 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Kode SLOC</th>
-                    <th className="text-right px-6 py-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Actions</th>
+                  <tr className="bg-[var(--neu-inset-bg)]/70 border-b border-[var(--neu-divider)]">
+                    <th className="text-left px-6 py-2.5 text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                      Kode SLOC
+                    </th>
+                    <th className="text-right px-6 py-2.5 text-[10px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-[var(--neu-divider)]">
                   {penampunganSlocs
-                  .filter(code => isAdmin || !userGudangId || code.startsWith(getGudangPrefix(userGudangId)))
-                  .map((code, i) => (
-                    <tr key={code} className={`border-b border-slate-50 ${i % 2 === 0 ? 'bg-white' : 'bg-slate-50/30'}`}>
-                      <td className="px-6 py-2.5 font-mono font-bold text-slate-800">{code}</td>
-                      <td className="px-6 py-2.5 text-right">
-                        <button
-                          onClick={() => {
-                            const updated = penampunganSlocs.filter(c => c !== code);
-                            setPenampunganSlocs(updated);
-                            savePenampunganSlocs(updated);
-                          }}
-                          className="text-xs font-semibold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2 py-1 rounded-lg transition-colors"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                    .filter(
+                      code =>
+                        isAdmin || !userGudangId || code.startsWith(getGudangPrefix(userGudangId))
+                    )
+                    .map(code => (
+                      <tr key={code} className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                        <td className="px-6 py-2.5 font-mono font-bold text-[var(--neu-text)]">
+                          {code}
+                        </td>
+                        <td className="px-6 py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = penampunganSlocs.filter(c => c !== code);
+                              setPenampunganSlocs(updated);
+                              savePenampunganSlocs(updated);
+                            }}
+                            className="text-xs font-semibold text-[var(--neu-red)] hover:bg-[var(--neu-red-soft)] p-1.5 rounded-lg transition-colors cursor-pointer"
+                            title="Hapus"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             )}
           </div>
         </SettingsModal>
-      
+
         {/* ─── Modal: Ganti Password ─── */}
         <SettingsModal
           open={activeModal === 'password'}
           onClose={() => setActiveModal(null)}
+          eyebrow="Keamanan Akun"
           title="Ganti Password"
           subtitle="Ubah password akun Anda."
+          maxWidthClass="max-w-md"
         >
-          <div className="p-6 bg-slate-50/50">
+          <div className="p-6">
             {passwordError && (
-              <div className="mb-4 p-3 bg-red-50 text-red-600 rounded-lg text-sm font-medium border border-red-100">
+              <div className="mb-4 p-3 bg-[var(--neu-red-soft)] text-[var(--neu-red)] rounded-xl text-xs font-semibold border border-[var(--neu-red)]/25">
                 {passwordError}
               </div>
             )}
-            <div className="mb-4">
-              <label className="block text-sm font-semibold text-slate-700 mb-2">Password Baru</label>
+            <div>
+              <label className="block text-[11px] font-bold font-mono uppercase tracking-wider text-[var(--neu-text-muted)] mb-2">
+                Password Baru
+              </label>
               <input
                 type="password"
                 value={newPassword}
                 onChange={e => setNewPassword(e.target.value)}
-                className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
+                className="neu-input w-full h-10 px-3.5 rounded-xl text-sm font-medium"
                 placeholder="Minimal 6 karakter"
               />
             </div>
           </div>
-          <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex items-center justify-end">
+          <div className="px-6 py-4 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35 flex items-center justify-end gap-2">
             <button
+              type="button"
+              onClick={() => setActiveModal(null)}
+              className="neu-btn text-xs font-semibold rounded-xl px-3.5 py-2 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
               onClick={handleSavePassword}
               disabled={savingPassword}
-              className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-4 py-2 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+              className="neu-btn-primary text-xs font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
             >
-              {savingPassword ? 'Menyimpan...' : <><Save size={12} /> Simpan Password</>}
+              {savingPassword ? (
+                'Menyimpan...'
+              ) : (
+                <>
+                  <Save size={12} /> Simpan Password
+                </>
+              )}
             </button>
           </div>
         </SettingsModal>
@@ -1361,19 +1680,26 @@ export default function SettingsPage() {
           <SettingsModal
             open={activeModal === 'ai'}
             onClose={() => setActiveModal(null)}
+            eyebrow="Admin · Eko AI"
             title="Pengaturan & Status API AI"
             subtitle="Konfigurasi provider LLM Eko AI dan pantau kesehatan koneksi API secara langsung."
+            maxWidthClass="max-w-3xl"
           >
-            <div className="p-6 space-y-5 bg-slate-50/40">
+            <div className="p-6 space-y-5">
               {/* Live Health Banner */}
-              <div className={`rounded-xl border p-4 ${aiStatusMeta.bannerClass}`}>
+              <div className={cn('rounded-2xl border p-4', aiStatusMeta.bannerClass)}>
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <div className="p-2 rounded-lg bg-white/80 border border-black/5 shrink-0 mt-0.5">
+                    <div className="p-2 rounded-xl neu-icon-well shrink-0 mt-0.5">
                       {aiHealth && !aiHealth.ok && aiEnabled ? (
-                        <AlertTriangle size={16} className="text-rose-600" />
+                        <AlertTriangle size={16} className="text-[var(--neu-red)]" />
                       ) : (
-                        <Activity size={16} className={aiHealth?.ok ? 'text-emerald-600' : 'text-slate-600'} />
+                        <Activity
+                          size={16}
+                          className={
+                            aiHealth?.ok ? 'text-[var(--neu-green)]' : 'text-[var(--neu-text-secondary)]'
+                          }
+                        />
                       )}
                     </div>
                     <div className="min-w-0">
@@ -1382,7 +1708,7 @@ export default function SettingsPage() {
                           Status: {aiStatusMeta.label}
                         </span>
                         {aiHealth?.statusCode && (
-                          <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/80 border border-black/10">
+                          <span className="neu-inset-sm font-mono text-[10px] font-bold px-2 py-0.5 rounded-md">
                             HTTP {aiHealth.statusCode}
                           </span>
                         )}
@@ -1392,12 +1718,17 @@ export default function SettingsPage() {
                           </span>
                         )}
                       </div>
-                      <p className="text-xs mt-1 leading-relaxed break-words">
-                        {aiHealth?.message || 'Belum ada riwayat pengecekan. Klik "Tes Koneksi" untuk mengecek apakah API AI aktif atau mati.'}
+                      <p className="text-xs mt-1 leading-relaxed break-words text-[var(--neu-text-secondary)]">
+                        {aiHealth?.message ||
+                          'Belum ada riwayat pengecekan. Klik "Tes Koneksi" untuk mengecek apakah API AI aktif atau mati.'}
                       </p>
                       {aiHealth?.checkedAt && (
-                        <p className="text-[10.5px] opacity-75 mt-1 font-mono">
-                          Terakhir dicek: {new Date(aiHealth.checkedAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB · {aiHealth.provider.toUpperCase()} ({aiHealth.model})
+                        <p className="text-[10.5px] opacity-75 mt-1 font-mono text-[var(--neu-text-muted)]">
+                          Terakhir dicek:{' '}
+                          {new Date(aiHealth.checkedAt).toLocaleString('id-ID', {
+                            timeZone: 'Asia/Jakarta',
+                          })}{' '}
+                          WIB · {aiHealth.provider.toUpperCase()} ({aiHealth.model})
                         </p>
                       )}
                     </div>
@@ -1406,7 +1737,7 @@ export default function SettingsPage() {
                     type="button"
                     onClick={() => handleTestAi(true)}
                     disabled={aiChecking}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-200 hover:bg-slate-50 shadow-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                    className="neu-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw size={13} className={aiChecking ? 'animate-spin' : ''} />
                     {aiChecking ? 'Menguji...' : 'Tes Koneksi'}
@@ -1415,32 +1746,40 @@ export default function SettingsPage() {
               </div>
 
               {aiError && (
-                <div className="p-3 bg-rose-50 text-rose-700 rounded-lg text-xs font-semibold border border-rose-200">
+                <div className="p-3 bg-[var(--neu-red-soft)] text-[var(--neu-red)] rounded-xl text-xs font-semibold border border-[var(--neu-red)]/25">
                   {aiError}
                 </div>
               )}
 
               {/* Enable / Disable Toggle */}
-              <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-white border border-slate-200">
+              <div className="neu-card p-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
-                  <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${aiEnabled ? 'bg-emerald-50 text-emerald-600' : 'bg-slate-100 text-slate-400'}`}>
+                  <div
+                    className={cn(
+                      'w-9 h-9 rounded-xl neu-icon-inset flex items-center justify-center',
+                      aiEnabled ? 'text-[var(--neu-green)]' : 'text-[var(--neu-text-muted)]'
+                    )}
+                  >
                     <Power size={16} />
                   </div>
                   <div>
-                    <div className="text-xs font-bold text-slate-900">Aktifkan Asisten Eko AI</div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-xs font-bold text-[var(--neu-text)]">
+                      Aktifkan Asisten Eko AI
+                    </div>
+                    <div className="text-[11px] text-[var(--neu-text-muted)]">
                       Jika dimatikan, tombol chat user tetap aman namun tidak mengirim request ke API AI.
                     </div>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setAiEnabled((v) => !v)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer ${
+                  onClick={() => setAiEnabled(v => !v)}
+                  className={cn(
+                    'px-3.5 py-1.5 rounded-full text-xs font-bold border transition-colors cursor-pointer',
                     aiEnabled
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                      : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200'
-                  }`}
+                      ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)] border-[var(--neu-green)]/25'
+                      : 'neu-inset-sm text-[var(--neu-text-muted)] border-transparent'
+                  )}
                 >
                   {aiEnabled ? 'Aktif' : 'Nonaktif'}
                 </button>
@@ -1448,25 +1787,26 @@ export default function SettingsPage() {
 
               {/* Provider Selector */}
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">
+                <label className="block text-[11px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider mb-2">
                   Provider AI
                 </label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {(['groq', 'google', 'openai', 'custom'] as AiProviderId[]).map((pid) => {
+                  {(['groq', 'google', 'openai', 'custom'] as AiProviderId[]).map(pid => {
                     const selected = aiProvider === pid;
                     return (
                       <button
                         key={pid}
                         type="button"
                         onClick={() => handleSelectAiProvider(pid)}
-                        className={`px-3 py-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        className={cn(
+                          'px-3 py-2.5 rounded-xl text-left transition-all cursor-pointer',
                           selected
-                            ? 'bg-blue-50 border-blue-400 text-blue-800 shadow-sm'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                        }`}
+                            ? 'neu-card ring-2 ring-[var(--neu-accent-border)] text-[var(--neu-accent)]'
+                            : 'neu-inset-sm text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
+                        )}
                       >
                         <div className="text-xs font-bold">{AI_PROVIDER_DEFAULTS[pid].label}</div>
-                        <div className="text-[10px] text-slate-400 mt-0.5 truncate">
+                        <div className="text-[10px] text-[var(--neu-text-muted)] mt-0.5 truncate">
                           {AI_PROVIDER_DEFAULTS[pid].defaultModel || 'Endpoint custom'}
                         </div>
                       </button>
@@ -1478,28 +1818,29 @@ export default function SettingsPage() {
               {/* Model & Base URL */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                  <label className="block text-[11px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider mb-1.5">
                     Model ID
                   </label>
                   <input
                     type="text"
                     value={aiModel}
-                    onChange={(e) => setAiModel(e.target.value)}
+                    onChange={e => setAiModel(e.target.value)}
                     placeholder={AI_PROVIDER_DEFAULTS[aiProvider].defaultModel || 'nama-model'}
-                    className="w-full text-xs font-mono font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                    className="neu-input w-full text-xs font-mono font-semibold rounded-xl px-3 py-2"
                   />
                   {AI_PROVIDER_DEFAULTS[aiProvider].models.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 mt-2">
-                      {AI_PROVIDER_DEFAULTS[aiProvider].models.map((preset) => (
+                      {AI_PROVIDER_DEFAULTS[aiProvider].models.map(preset => (
                         <button
                           key={preset}
                           type="button"
                           onClick={() => setAiModel(preset)}
-                          className={`text-[10px] font-mono px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                          className={cn(
+                            'text-[10px] font-mono px-2 py-0.5 rounded-lg transition-all cursor-pointer',
                             aiModel === preset
-                              ? 'bg-blue-600 text-white border-blue-600'
-                              : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                          }`}
+                              ? 'neu-btn-primary'
+                              : 'neu-btn text-[var(--neu-text-secondary)]'
+                          )}
                         >
                           {preset}
                         </button>
@@ -1510,17 +1851,17 @@ export default function SettingsPage() {
 
                 {aiProvider !== 'google' && (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                    <label className="block text-[11px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider mb-1.5">
                       Base URL Endpoint
                     </label>
                     <input
                       type="url"
                       value={aiBaseUrl}
-                      onChange={(e) => setAiBaseUrl(e.target.value)}
+                      onChange={e => setAiBaseUrl(e.target.value)}
                       placeholder="https://api.groq.com/openai/v1"
-                      className="w-full text-xs font-mono font-semibold bg-white border border-slate-200 rounded-lg px-3 py-2 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                      className="neu-input w-full text-xs font-mono font-semibold rounded-xl px-3 py-2"
                     />
-                    <p className="text-[10.5px] text-slate-400 mt-1.5">
+                    <p className="text-[10.5px] text-[var(--neu-text-muted)] mt-1.5">
                       Kosongkan untuk default {AI_PROVIDER_DEFAULTS[aiProvider].label}.
                     </p>
                   </div>
@@ -1528,17 +1869,17 @@ export default function SettingsPage() {
               </div>
 
               {/* API Key Input */}
-              <div className="p-4 rounded-xl bg-white border border-slate-200 space-y-2.5">
+              <div className="neu-card p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--neu-text-secondary)] uppercase tracking-wider">
                     <KeyRound size={12} /> API Key ({AI_PROVIDER_DEFAULTS[aiProvider].envVarHint})
                   </label>
-                  <span className="text-[10.5px] font-mono text-slate-500">
+                  <span className="text-[10.5px] font-mono text-[var(--neu-text-muted)]">
                     {aiClearKey
                       ? 'Akan kembali ke default .env'
                       : aiConfig?.provider === aiProvider && aiConfig.keySource !== 'none'
-                      ? `Aktif (${aiConfig.keySource === 'custom' ? 'Custom DB' : 'Server .env'}): ${aiConfig.maskedKey}`
-                      : 'Belum ada key tersimpan untuk provider ini'}
+                        ? `Aktif (${aiConfig.keySource === 'custom' ? 'Custom DB' : 'Server .env'}): ${aiConfig.maskedKey}`
+                        : 'Belum ada key tersimpan untuk provider ini'}
                   </span>
                 </div>
 
@@ -1547,7 +1888,7 @@ export default function SettingsPage() {
                     <input
                       type={showAiKey ? 'text' : 'password'}
                       value={aiApiKey}
-                      onChange={(e) => {
+                      onChange={e => {
                         setAiApiKey(e.target.value);
                         if (e.target.value) setAiClearKey(false);
                       }}
@@ -1557,12 +1898,12 @@ export default function SettingsPage() {
                           ? 'Kosongkan jika tetap pakai key aktif, atau isi key baru...'
                           : 'Tempel API key di sini...'
                       }
-                      className="w-full text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg pl-3 pr-9 py-2 outline-none focus:bg-white focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+                      className="neu-input w-full text-xs font-mono rounded-xl pl-3 pr-9 py-2"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowAiKey((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      onClick={() => setShowAiKey(v => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--neu-text-muted)] hover:text-[var(--neu-text)] cursor-pointer"
                       aria-label={showAiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
                     >
                       {showAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -1576,7 +1917,7 @@ export default function SettingsPage() {
                         setAiClearKey(true);
                         setAiApiKey('');
                       }}
-                      className="px-3 py-2 rounded-lg text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer shrink-0"
+                      className="px-3 py-2 rounded-xl text-[11px] font-semibold text-[var(--neu-red)] bg-[var(--neu-red-soft)] border border-[var(--neu-red)]/25 cursor-pointer shrink-0"
                     >
                       Reset ke .env
                     </button>
@@ -1585,11 +1926,11 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/50 flex items-center justify-between gap-3">
+            <div className="px-6 py-4 border-t border-[var(--neu-divider)] bg-[var(--neu-inset-bg)]/35 flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
-                className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-2 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                className="neu-btn text-xs font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
               >
                 Tutup
               </button>
@@ -1597,7 +1938,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={handleSaveAi}
                 disabled={aiSaving || aiChecking}
-                className="text-xs font-semibold text-white bg-blue-600 rounded-lg px-4 py-2 hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                className="neu-btn-primary text-xs font-semibold rounded-xl px-4 py-2 flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
               >
                 <Save size={12} />
                 {aiSaving ? 'Menyimpan & Menguji...' : 'Simpan & Tes Koneksi'}
@@ -1606,7 +1947,18 @@ export default function SettingsPage() {
           </SettingsModal>
         )}
 
-      </div>
+        {/* ─── Modal: Master Karyawan per Gudang ─── */}
+        <SettingsModal
+          open={activeModal === 'employees'}
+          onClose={() => setActiveModal(null)}
+          eyebrow="Penilaian KPI"
+          title="Master Karyawan"
+          subtitle="Atur data master karyawan per gudang untuk penilaian KPI"
+          maxWidthClass="max-w-4xl"
+        >
+          <MasterKaryawanModalContent isAdmin={isAdmin} userGudangId={userGudangId} />
+        </SettingsModal>
+      </main>
     </div>
   );
 }

@@ -11,16 +11,17 @@ datasource db {
 }
 
 model Gudang {
-  gudangId  Int             @id
-  name      String
-  prefix    String
-  active    Boolean         @default(true)
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-  settings  GudangSetting[]
-  sessions  ReportSession[]
-  users     User[]
+  gudangId      Int                @id
+  name          String
+  prefix        String
+  active        Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  settings      GudangSetting[]
+  sessions      ReportSession[]
+  users         User[]
   auditSessions AuditSlocSession[]
+  deliveries    DeliveryRecord[]
 }
 
 model GudangSetting {
@@ -232,4 +233,350 @@ model SystemSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+model DeliveryRecord {
+  id          String   @id @default(cuid())
+  date        String   // YYYY-MM-DD
+  bulan       String
+  tahun       Int
+  week        String   // W1..W5
+  nomerDo     String
+  customer    String
+  gudangId    Int
+  gudangName  String
+  plan        Int
+  aktual      Int
+  gap         Float
+  achievement Float
+  status      String   // "Fulfillment" | "Shortage" | "Over"
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  gudang      Gudang   @relation(fields: [gudangId], references: [gudangId])
+
+  @@index([date])
+  @@index([gudangId])
+  @@index([gudangId, date])
+  @@index([tahun, bulan])
+  @@index([status])
+  @@index([customer])
+  @@index([nomerDo])
+}
+
+model KpiTemplate {
+  id             String          @id @default(cuid())
+  code           String          @unique
+  name           String
+  formNo         String          @default("SKF/MR/WHT/X/02")
+  revision       String          @default("0")
+  division       String          @default("SKF - Operation")
+  department     String          @default("Warehouse")
+  jabatan        String          @default("Sub Sect. Head")
+  description    String?
+  isDefault      Boolean         @default(false)
+  gradeScaleJson String
+  indicatorsJson String
+  signOffJson    String?
+  createdBy      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  assessments    KpiAssessment[]
+}
+
+model KpiAssessment {
+  id                 String            @id @default(cuid())
+  templateId         String?
+  template           KpiTemplate?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  periode            Int
+  employeeName       String
+  absentNo           String            @default("")
+  jabatan            String            @default("Sub Sect. Head")
+  division           String            @default("SKF - Operation")
+  department         String            @default("Warehouse")
+  gudangId           Int?
+  formNo             String            @default("SKF/MR/WHT/X/02")
+  revision           String            @default("0")
+  sourceType         String            @default("spindo_form")
+  sourceFileName     String?
+  indicatorsJson     String
+  gradeScaleJson     String
+  signOffJson        String?
+  avgScore           Float             @default(0)
+  finalGrade         String            @default("E")
+  activeMonths       Int               @default(0)
+  monthlySummaryJson String            @default("[]")
+  createdBy          String?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  entries            KpiMonthlyEntry[]
+
+  @@index([periode])
+  @@index([department])
+  @@index([absentNo, periode])
+  @@index([employeeName, periode])
+  @@index([gudangId])
+}
+
+model KpiMonthlyEntry {
+  id             String        @id @default(cuid())
+  assessmentId   String
+  assessment     KpiAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  indicatorCode  String
+  month          Int
+  numerator      Float?
+  denominator    Float?
+  achievementPct Float?
+  tier           String?
+  tierScore      Float?
+  points         Float?
+  notes          String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([assessmentId, indicatorCode, month])
+  @@index([assessmentId])
+  @@index([month])
+}
+
+model KpiUploadLog {
+  id              String   @id @default(cuid())
+  fileName        String
+  uploadFormat    String
+  periode         Int?
+  recordsAffected Int      @default(0)
+  entriesAffected Int      @default(0)
+  uploadedBy      String
+  summaryNote     String?
+  createdAt       DateTime @default(now())
+}
+
+model KpiSlowMovingRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  periodeLabel   String
+  sloc           String
+  gudangId       Int?
+  material       String
+  batch          String   @default("")
+  pasm           String   @default("SLOW")
+  unfifo         String   @default("")
+  stokBom        Float    @default(0)
+  stockEomKg     Float    @default(0)
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([sloc])
+  @@index([material])
+}
+
+model KpiSlowMovingPlan {
+  id                    String   @id @default(cuid())
+  year                  Int
+  gudangId              Int      @default(0)
+  baselinePrevYearDecKg Float?
+  monthlyPlanKgJson     String   @default("{}")
+  linkedAssessmentId    String?
+  updatedBy             String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([year, gudangId])
+}
+
+model KpiSetlRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  postDate       String
+  workCentre     String   @default("")
+  mvt            String   @default("")
+  sloc           String   @default("")
+  gudangId       Int?
+  orderNo        String   @default("")
+  setlUser       String   @default("")
+  isValid        Boolean  @default(false)
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([postDate])
+  @@index([isValid])
+  @@index([sloc])
+}
+
+model KpiModuleLink {
+  id                 String   @id @default(cuid())
+  moduleKey          String
+  year               Int
+  gudangId           Int      @default(0)
+  linkedAssessmentId String?
+  updatedBy          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([moduleKey, year, gudangId])
+}
+
+model KpiMachineMaster {
+  id          String   @id @default(cuid())
+  machineCode String   @unique
+  area        String
+  gudangId    Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([gudangId])
+  @@index([area])
+}
+
+model KpiDowntimeSupplyRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  tanggal        String
+  customer       String   @default("")
+  materialCode   String   @default("")
+  excelArea      String   @default("")
+  area           String   @default("")
+  gudangId       Int?
+  orderNo        String   @default("")
+  machineCode    String   @default("")
+  tungguBahan    Float    @default(0)
+  isOnTime       Boolean  @default(true)
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([tanggal])
+  @@index([machineCode])
+  @@index([isOnTime])
+}
+
+model KpiChangeBatchRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  postDate       String
+  matDoc         String   @default("")
+  material       String   @default("")
+  sloc           String   @default("")
+  gudangId       Int?
+  unlPoint       String   @default("")
+  fromBatch      String   @default("")
+  toBatch        String   @default("")
+  qtyPcs         Float    @default(0)
+  qtyKg          Float    @default(0)
+  changeType     String   @default("change_grade")
+  isChangeBatch  Boolean  @default(false)
+  reasonText     String   @default("")
+  userName       String   @default("")
+  enteredAt      String   @default("")
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([postDate])
+  @@index([isChangeBatch])
+  @@index([matDoc])
+  @@index([sloc])
+}
+
+model KpiPickStageRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  postDate       String
+  plant          String   @default("")
+  sloc           String   @default("")
+  gudangId       Int?
+  labelId        String   @default("")
+  labelType      String   @default("")
+  pickingBy      String   @default("")
+  pickingDate    String   @default("")
+  deliveryNo     String   @default("")
+  customer       String   @default("")
+  material       String   @default("")
+  lengthVal      Float    @default(0)
+  pickingQty     Float    @default(0)
+  platNo         String   @default("")
+  shipmentNo     String   @default("")
+  hasLabelId     Boolean  @default(false)
+  isSlocValid    Boolean  @default(false)
+  isAccurate     Boolean  @default(false)
+  failReason     String   @default("ok")
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([postDate])
+  @@index([sloc])
+  @@index([isAccurate])
+  @@index([failReason])
+  @@index([deliveryNo])
+  @@index([labelId])
+}
+
+model KpiEmployee {
+  id                String   @id @default(cuid())
+  name              String
+  absentNo          String   @default("")
+  jabatan           String   @default("Sub Sect. Head")
+  division          String   @default("SKF - Operation")
+  department        String   @default("Warehouse")
+  area              String   @default("")
+  gudangId          Int?
+  gudangIds         String   @default("[]")
+  defaultTemplateId String?
+  isActive          Boolean  @default(true)
+  createdBy         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([gudangId])
+  @@index([area])
+  @@index([isActive])
+  @@index([name])
+  @@index([absentNo])
+}
+
+model KpiMaterialQualityRecord {
+  id             String   @id @default(cuid())
+  year           Int
+  month          Int
+  occDate        String   // YYYY-MM-DD
+  ncrSeqNo       String   @default("")
+  ncrNo          String   @default("")
+  customer       String   @default("")
+  materialCode   String   @default("")
+  area           String   @default("")
+  gudangId       Int?
+  pic            String   @default("")
+  createdByName  String   @default("")
+  defectNote     String   @default("")
+  defectOrigin   String   @default("")
+  statusClosing  String   @default("OPEN")
+  isClosed       Boolean  @default(false)
+  sourceFileName String?
+  uploadedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@index([year, month])
+  @@index([year, month, gudangId])
+  @@index([occDate])
+  @@index([isClosed])
+  @@index([ncrNo])
+  @@index([gudangId])
 }
