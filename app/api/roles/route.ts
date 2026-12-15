@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireUserContext, respondError, ApiError } from '@/lib/api-helpers';
-import { DEFAULT_ROLES, APP_MODULES } from '@/lib/roles';
+import { DEFAULT_ROLES, getValidPermissionIdSet } from '@/lib/roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -122,8 +122,8 @@ export async function POST(req: NextRequest) {
       throw new ApiError(409, `Role ID "${cleanRoleId}" sudah digunakan`);
     }
 
-    // Filter valid module permissions
-    const validModuleIds = new Set(APP_MODULES.map((m) => m.id));
+    // Filter valid module & edit permissions
+    const validModuleIds = getValidPermissionIdSet();
     const safePerms = Array.isArray(permissions)
       ? permissions.filter((p) => validModuleIds.has(p))
       : [];

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
-import { ApiError, requireUserContext, respondError } from '@/lib/api-helpers';
+import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
 import type { KpiGradeThreshold, KpiIndicatorRule, KpiSignOffConfig } from '@/lib/kpi';
 import { serializeKpiTemplate } from '@/lib/kpi-server';
 
@@ -13,9 +13,13 @@ interface RouteContext {
 export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengubah template KPI'
+  );
+  if (permErr) return permErr;
 
   try {
     const { id } = await params;
@@ -71,9 +75,13 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
 export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengubah template KPI'
+  );
+  if (permErr) return permErr;
 
   try {
     const { id } = await params;

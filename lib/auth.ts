@@ -3,7 +3,7 @@ import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
 import { authConfig } from "./auth.config";
-import { APP_MODULES } from "@/lib/roles";
+import { getAllPermissionIds } from "@/lib/roles";
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -34,7 +34,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         session.user.gudangId = gudangId;
 
         if (role === "admin") {
-          session.user.permissions = APP_MODULES.map((m) => m.id);
+          session.user.permissions = getAllPermissionIds();
           session.user.roleScope = 'global';
           session.user.mergerGudangIds = [];
         } else {

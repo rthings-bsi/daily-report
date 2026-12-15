@@ -25,7 +25,13 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:manage-scorecard',
+      'Forbidden: role Anda tidak memiliki izin mengimpor Form KPI'
+    );
   if (permErr) return permErr;
 
   try {

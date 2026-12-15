@@ -109,7 +109,9 @@ function KpiPageContent() {
     pickStage: {},
     materialQuality: {},
   });
-  const [canManage, setCanManage] = useState(false);
+  const [canEditMatrix, setCanEditMatrix] = useState(false);
+  const [canManageScorecard, setCanManageScorecard] = useState(false);
+  const [canEditTabs, setCanEditTabs] = useState(false);
   const [canManageTemplates, setCanManageTemplates] = useState(false);
   const [allowedGudangs, setAllowedGudangs] = useState<number[] | null>(null);
   const [isGlobalScope, setIsGlobalScope] = useState(false);
@@ -203,7 +205,9 @@ function KpiPageContent() {
       if (data.moduleAvailability) {
         setModuleAvailability(data.moduleAvailability);
       }
-      setCanManage(Boolean(data.canManage));
+      setCanEditMatrix(Boolean(data.canEditMatrix));
+      setCanManageScorecard(Boolean(data.canManageScorecard));
+      setCanEditTabs(Boolean(data.canEditTabs));
       setCanManageTemplates(Boolean(data.canManageTemplates));
       setAllowedGudangs(Array.isArray(data.allowedGudangs) ? (data.allowedGudangs as number[]) : null);
 
@@ -413,7 +417,7 @@ function KpiPageContent() {
   };
 
   const handlePullModules = async (assessmentId: string) => {
-    if (!canManage) return;
+    if (!canManageScorecard) return;
     setPullingModules(true);
     try {
       const res = await fetch(`/api/kpi/${assessmentId}/pull`, {
@@ -655,7 +659,7 @@ function KpiPageContent() {
         </div>
 
         {/* Compact Input KPI Dropdown */}
-        {canManage && (
+        {canManageScorecard && (
           <div className="relative">
             <button
               type="button"
@@ -951,7 +955,7 @@ function KpiPageContent() {
                         Belum Ada Scorecard KPI
                       </h2>
                       <p className="text-xs text-[var(--neu-text-muted)] leading-relaxed">
-                        {canManage
+                        {canManageScorecard
                           ? 'Tab ini menarik dan menggabungkan nilai otomatis dari tab pendukung (Slow Moving, SETL Timeliness, dll) ke Form KPI SPINDO SKF/MR/WHT/X/02. Buat Scorecard baru terlebih dahulu atau upload file Form KPI yang sudah ada.'
                           : 'Belum ada scorecard penilaian KPI untuk cakupan gudang Anda pada periode ini.'}
                       </p>
@@ -1031,7 +1035,7 @@ function KpiPageContent() {
                         </div>
                       )}
                     </div>
-                    {canManage && (
+                    {canManageScorecard && (
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                         <button
                           type="button"
@@ -1228,7 +1232,7 @@ function KpiPageContent() {
                             </div>
                           </div>
 
-                          {canManage && (
+                          {canManageScorecard && (
                             <div className="flex items-center gap-2 ml-auto">
                               <button
                                 type="button"
@@ -1386,7 +1390,7 @@ function KpiPageContent() {
                     {/* Official Matrix Table */}
                     <KpiMatrixTable
                       assessment={selectedAssessment}
-                      canManage={canManage}
+                      canManage={canEditMatrix}
                       onUpdated={(updated) => {
                         setAssessments((prev) =>
                           prev.map((a) => (a.id === updated.id ? updated : a))
@@ -1406,7 +1410,7 @@ function KpiPageContent() {
             {activeTab === 'change_batch' && (
               <KpiChangeBatchPanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}
@@ -1419,7 +1423,7 @@ function KpiPageContent() {
             {activeTab === 'slow_moving' && (
               <KpiSlowMovingPanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}
@@ -1432,7 +1436,7 @@ function KpiPageContent() {
             {activeTab === 'setl' && (
               <KpiSetlPanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}
@@ -1445,7 +1449,7 @@ function KpiPageContent() {
             {activeTab === 'downtime_supply' && (
               <KpiDowntimeSupplyPanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 canManageMachines={canManageTemplates}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
@@ -1459,7 +1463,7 @@ function KpiPageContent() {
             {activeTab === 'pick_stage' && (
               <KpiPickStagePanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 canManageSettings={canManageTemplates}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
@@ -1473,7 +1477,7 @@ function KpiPageContent() {
             {activeTab === 'material_quality' && (
               <KpiMaterialQualityPanel
                 assessments={assessments}
-                canManage={canManage}
+                canManage={canEditTabs}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}
@@ -1669,7 +1673,7 @@ function KpiPageContent() {
         }}
       />
 
-      {canManage && (
+      {canManageScorecard && (
         <>
           <KpiCreateScorecardModal
             open={createModalOpen}

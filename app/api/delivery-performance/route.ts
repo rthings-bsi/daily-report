@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import {
+  hasPermission,
   requireUserContext,
   requirePermission,
   respondError,
@@ -129,7 +130,7 @@ export async function GET(req: NextRequest) {
       rows,
       summary: dpSummarize(rows),
       filterOptions: dpBuildFilterOptions(rows),
-      canManage: ctx.isAdmin,
+      canManage: hasPermission(ctx, 'delivery-performance:edit'),
       generatedAt: new Date().toISOString(),
     });
   } catch (err) {
@@ -141,15 +142,14 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permCheck = requirePermission(ctx, 'delivery-performance');
-  if (permCheck) return permCheck;
-
-  if (!ctx.isAdmin) {
-    return NextResponse.json(
-      { error: 'Hanya Admin yang dapat menambah atau mengimpor data Delivery Performance.' },
-      { status: 403 }
+  const permCheck =
+    requirePermission(ctx, 'delivery-performance') ??
+    requirePermission(
+      ctx,
+      'delivery-performance:edit',
+      'Hanya Admin atau role dengan izin Import & Hapus Delivery Performance yang dapat menambah data.'
     );
-  }
+  if (permCheck) return permCheck;
 
   try {
     const contentType = req.headers.get('content-type') || '';
@@ -344,15 +344,14 @@ export async function DELETE(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permCheck = requirePermission(ctx, 'delivery-performance');
-  if (permCheck) return permCheck;
-
-  if (!ctx.isAdmin) {
-    return NextResponse.json(
-      { error: 'Hanya Admin yang dapat menghapus data Delivery Performance.' },
-      { status: 403 }
+  const permCheck =
+    requirePermission(ctx, 'delivery-performance') ??
+    requirePermission(
+      ctx,
+      'delivery-performance:edit',
+      'Hanya Admin atau role dengan izin Import & Hapus Delivery Performance yang dapat menghapus data.'
     );
-  }
+  if (permCheck) return permCheck;
 
   try {
     const body = await req.json().catch(() => ({}));

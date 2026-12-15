@@ -5,6 +5,7 @@ import {
   Check,
   Edit3,
   Loader2,
+  Lock,
   PenLine,
   Trash2,
   X,
@@ -337,7 +338,7 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
             ))}
           </div>
 
-          {canManage && (
+          {canManage ? (
             <>
               <button
                 type="button"
@@ -368,6 +369,13 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                 <Trash2 size={12} />
               </button>
             </>
+          ) : (
+            <span
+              className="neu-chip inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--neu-text-muted)]"
+              title="Hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengedit tabel ini"
+            >
+              <Lock size={11} /> Hanya Admin
+            </span>
           )}
         </div>
       </div>

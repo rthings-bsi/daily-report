@@ -114,8 +114,24 @@ export function resolveKpiOwnerFilter(
   return { effectiveOwner: ctx.username, isAllOwners: false };
 }
 
+export function canEditKpiMatrix(ctx: UserContext): boolean {
+  return ctx.isAdmin || hasPermission(ctx, 'kpi:edit-matrix');
+}
+
+export function canManageKpiScorecard(ctx: UserContext): boolean {
+  return ctx.isAdmin || hasPermission(ctx, 'kpi:manage-scorecard');
+}
+
+export function canEditKpiTabs(ctx: UserContext): boolean {
+  return ctx.isAdmin || hasPermission(ctx, 'kpi:edit-tabs');
+}
+
+export function canManageKpiMaster(ctx: UserContext): boolean {
+  return ctx.isAdmin || hasPermission(ctx, 'kpi:manage-master');
+}
+
 export function canManageKpiData(ctx: UserContext): boolean {
-  return ctx.isAdmin || hasPermission(ctx, 'kpi');
+  return canEditKpiTabs(ctx);
 }
 
 export function buildKpiAssessmentWhere(
@@ -911,6 +927,13 @@ export async function handleKpiModuleSyncRequest(
 
   const permErr = requirePermission(ctx, 'kpi');
   if (permErr) return permErr;
+
+  if (!canEditKpiTabs(ctx) && !canManageKpiScorecard(ctx)) {
+    return NextResponse.json(
+      { error: 'Forbidden: role Anda tidak memiliki izin menyinkronkan data KPI' },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = (await req.json()) as {

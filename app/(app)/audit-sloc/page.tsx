@@ -74,6 +74,7 @@ function AuditSlocContent() {
   const isAdmin = session?.user?.role === 'admin';
   const userPerms = session?.user?.permissions ?? [];
   const hasAccess = isAdmin || userPerms.includes('audit-sloc');
+  const canDeleteAudit = isAdmin || userPerms.includes('audit-sloc:delete');
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -425,8 +426,8 @@ function AuditSlocContent() {
 
   // Delete current session
   const handleDeleteSession = async () => {
-    if (!isAdmin) {
-      alert('Hanya admin yang memiliki izin untuk menghapus sesi audit.');
+    if (!canDeleteAudit) {
+      alert('Role Anda tidak memiliki izin untuk menghapus sesi audit.');
       return;
     }
     if (!selectedSessionId || !currentSession) return;
@@ -566,30 +567,28 @@ function AuditSlocContent() {
         </button>
 
         {isAdmin && (
-          <>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={items.length === 0}
-              className="neu-btn h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
-              title="Export Excel"
-            >
-              <Download size={13} strokeWidth={2.3} />
-              <span className="hidden sm:inline">Export</span>
-            </button>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={items.length === 0}
+            className="neu-btn h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
+            title="Export Excel"
+          >
+            <Download size={13} strokeWidth={2.3} />
+            <span className="hidden sm:inline">Export</span>
+          </button>
+        )}
 
-            {currentSession && (
-              <button
-                type="button"
-                onClick={handleDeleteSession}
-                className="neu-btn h-8 w-8 rounded-xl inline-flex items-center justify-center text-[var(--neu-red)] cursor-pointer"
-                title="Hapus sesi audit"
-                aria-label="Hapus sesi audit"
-              >
-                <Trash2 size={13} strokeWidth={2.2} />
-              </button>
-            )}
-          </>
+        {canDeleteAudit && currentSession && (
+          <button
+            type="button"
+            onClick={handleDeleteSession}
+            className="neu-btn h-8 w-8 rounded-xl inline-flex items-center justify-center text-[var(--neu-red)] cursor-pointer"
+            title="Hapus sesi audit"
+            aria-label="Hapus sesi audit"
+          >
+            <Trash2 size={13} strokeWidth={2.2} />
+          </button>
         )}
       </PageHeader>
 

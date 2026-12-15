@@ -59,11 +59,15 @@ export function hasPermission(ctx: UserContext, moduleId: string): boolean {
  * Require permission for a specific module.
  * Returns a 403 NextResponse if the caller lacks permission, null otherwise.
  */
-export function requirePermission(ctx: UserContext, moduleId: string): NextResponse | null {
+export function requirePermission(
+  ctx: UserContext,
+  moduleId: string,
+  customMessage?: string
+): NextResponse | null {
   if (ctx.isAdmin) return null;
   if (!ctx.permissions.includes(moduleId)) {
     return NextResponse.json(
-      { error: `Forbidden: role anda tidak memiliki hak akses modul ${moduleId}` },
+      { error: customMessage ?? `Forbidden: role anda tidak memiliki hak akses modul ${moduleId}` },
       { status: 403 }
     );
   }

@@ -27,7 +27,13 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:manage-scorecard',
+      'Forbidden: role Anda tidak memiliki izin menyinkronkan Scorecard KPI'
+    );
   if (permErr) return permErr;
 
   try {

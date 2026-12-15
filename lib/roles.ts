@@ -5,6 +5,14 @@ export interface AppPermissionModule {
   description: string;
 }
 
+export interface AppEditPermission {
+  id: string;
+  name: string;
+  category: 'Penilaian KPI' | 'Operasional & Audit';
+  moduleId: string;
+  description: string;
+}
+
 export interface RoleConfigItem {
   id: string;
   roleId: string;
@@ -33,6 +41,59 @@ export const APP_MODULES: AppPermissionModule[] = [
   { id: 'settings', name: 'Pengaturan Gudang', category: 'Sistem', description: 'Konfigurasi kapasitas dan threshold gudang' },
 ];
 
+export const EDIT_PERMISSIONS: AppEditPermission[] = [
+  {
+    id: 'kpi:edit-matrix',
+    name: 'Edit Tabel Scorecard KPI',
+    category: 'Penilaian KPI',
+    moduleId: 'kpi',
+    description: 'Ubah nilai sel bulanan (Pembilang/Penyebut/Ach%), Input Manual, Info & TTD, dan hapus scorecard KPI',
+  },
+  {
+    id: 'kpi:manage-scorecard',
+    name: 'Buat / Import & Sinkron Scorecard KPI',
+    category: 'Penilaian KPI',
+    moduleId: 'kpi',
+    description: 'Buat scorecard baru, upload Form Excel KPI, muat contoh, dan tarik sinkronisasi tab ke scorecard',
+  },
+  {
+    id: 'kpi:edit-tabs',
+    name: 'Upload & Hapus Data Tab Pendukung KPI',
+    category: 'Penilaian KPI',
+    moduleId: 'kpi',
+    description: 'Upload/hapus data Slow Moving, SETL, Downtime Supply, Change Batch, Pick & Stage, NCR, & rencana SM',
+  },
+  {
+    id: 'kpi:manage-master',
+    name: 'Kelola Template & Pengaturan KPI',
+    category: 'Penilaian KPI',
+    moduleId: 'kpi',
+    description: 'Edit Template/Bobot/Threshold KPI, pengaturan SLoc Picking, dan Master Mesin Downtime',
+  },
+  {
+    id: 'delivery-performance:edit',
+    name: 'Import & Hapus Delivery Performance',
+    category: 'Operasional & Audit',
+    moduleId: 'delivery-performance',
+    description: 'Import file Excel/CSV plan DO, input manual, dan hapus data Delivery Performance',
+  },
+  {
+    id: 'audit-sloc:delete',
+    name: 'Hapus Sesi Audit SLoc',
+    category: 'Operasional & Audit',
+    moduleId: 'audit-sloc',
+    description: 'Menghapus riwayat sesi data Audit SLoc',
+  },
+];
+
+export function getAllPermissionIds(): string[] {
+  return [...APP_MODULES.map((m) => m.id), ...EDIT_PERMISSIONS.map((p) => p.id)];
+}
+
+export function getValidPermissionIdSet(): Set<string> {
+  return new Set(getAllPermissionIds());
+}
+
 export const DEFAULT_ROLES: Omit<RoleConfigItem, 'id' | 'createdAt' | 'updatedAt' | 'userCount'>[] = [
   {
     roleId: 'admin',
@@ -41,7 +102,7 @@ export const DEFAULT_ROLES: Omit<RoleConfigItem, 'id' | 'createdAt' | 'updatedAt
     color: 'bg-rose-500',
     isSystem: true,
     scope: 'global',
-    permissions: APP_MODULES.map((m) => m.id),
+    permissions: getAllPermissionIds(),
   },
   {
     roleId: 'user',

@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { GUDANG_LIST } from '@/lib/gudang';
-import { APP_MODULES, RoleConfigItem } from '@/lib/roles';
+import { APP_MODULES, EDIT_PERMISSIONS, RoleConfigItem } from '@/lib/roles';
 import { cn } from '@/lib/utils';
 
 interface UserRow {
@@ -49,6 +49,8 @@ const COLOR_OPTIONS = [
 ];
 
 const EASE = [0.23, 1, 0.32, 1] as const;
+const MODULE_ID_SET = new Set(APP_MODULES.map((m) => m.id));
+const EDIT_ID_SET = new Set(EDIT_PERMISSIONS.map((p) => p.id));
 
 export default function AdminRolesPage() {
   const router = useRouter();
@@ -236,7 +238,17 @@ export default function AdminRolesPage() {
     () =>
       categoryFilter === 'ALL'
         ? APP_MODULES
-        : APP_MODULES.filter((m) => m.category === categoryFilter),
+        : categoryFilter === 'EDIT'
+          ? []
+          : APP_MODULES.filter((m) => m.category === categoryFilter),
+    [categoryFilter]
+  );
+
+  const visibleEditPermissions = useMemo(
+    () =>
+      categoryFilter === 'ALL' || categoryFilter === 'EDIT'
+        ? EDIT_PERMISSIONS
+        : [],
     [categoryFilter]
   );
 
@@ -298,8 +310,10 @@ export default function AdminRolesPage() {
           {roles.map((r) => {
             const colorInfo = COLOR_OPTIONS.find((c) => c.id === r.color) || COLOR_OPTIONS[0];
             const isFocused = focusedRoleId === r.roleId;
+            const modulePermCount = r.permissions.filter((p) => MODULE_ID_SET.has(p)).length;
+            const editPermCount = r.permissions.filter((p) => EDIT_ID_SET.has(p)).length;
             const permPct =
-              APP_MODULES.length > 0 ? Math.round((r.permissions.length / APP_MODULES.length) * 100) : 0;
+              APP_MODULES.length > 0 ? Math.round((modulePermCount / APP_MODULES.length) * 100) : 0;
 
             return (
               <div
@@ -382,7 +396,12 @@ export default function AdminRolesPage() {
                     <div className="flex items-center justify-between text-[10px] font-mono">
                       <span className="text-[var(--neu-text-muted)]">Akses modul</span>
                       <span className="font-bold text-[var(--neu-text)]">
-                        {r.permissions.length}/{APP_MODULES.length}
+                        {modulePermCount}/{APP_MODULES.length}
+                        {editPermCount > 0 && (
+                          <span className="text-[var(--neu-accent)] ml-1">
+                            · {editPermCount} edit
+                          </span>
+                        )}
                       </span>
                     </div>
                     <div className="h-1.5 rounded-full neu-inset-sm overflow-hidden">
@@ -471,7 +490,19 @@ export default function AdminRolesPage() {
                         : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
                     )}
                   >
-                    Semua ({APP_MODULES.length})
+                    Semua ({APP_MODULES.length + EDIT_PERMISSIONS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter('EDIT')}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap',
+                      categoryFilter === 'EDIT'
+                        ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                        : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                    )}
+                  >
+                    Izin Edit ({EDIT_PERMISSIONS.length})
                   </button>
                   {moduleCategories.map((cat) => (
                     <button
@@ -559,69 +590,92 @@ export default function AdminRolesPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--neu-divider)]">
-                  {visibleModules.map((mod) => (
-                    <tr
-                      key={mod.id}
-                      className="hover:bg-[var(--neu-row-hover)] transition-colors"
-                    >
-                      <td className="px-5 py-2.5">
-                        <div className="flex items-baseline gap-2 flex-wrap">
-                          <span className="font-semibold text-[var(--neu-text)] text-xs">
-                            {mod.name}
-                          </span>
-                          <span className="text-[10.5px] text-[var(--neu-text-muted)] truncate max-w-[340px]">
-                            · {mod.description}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className="text-[10px] font-semibold text-[var(--neu-text-muted)] neu-inset-sm px-2 py-0.5 rounded-md">
-                          {mod.category}
-                        </span>
-                      </td>
-                      {roles.map((r) => {
-                        const isPermitted = r.permissions.includes(mod.id);
-                        const isAdminRole = r.roleId === 'admin';
-                        const isColFocused = focusedRoleId === r.roleId;
-
-                        return (
+                  {[
+                    ...visibleModules.map((item) => ({ ...item, isEdit: false })),
+                    ...visibleEditPermissions.map((item, idx) => ({
+                      ...item,
+                      isEdit: true,
+                      showDivider: idx === 0,
+                    })),
+                  ].map((item) => (
+                    <React.Fragment key={item.id}>
+                      {'showDivider' in item && item.showDivider && (
+                        <tr className="bg-[var(--neu-inset-bg)]/55">
                           <td
-                            key={r.roleId}
+                            colSpan={roles.length + 2}
+                            className="px-5 py-2 text-[10px] font-extrabold uppercase tracking-wider text-[var(--neu-accent)]"
+                          >
+                            Izin Edit &amp; Aksi Fitur (Set apa saja yang boleh diubah selain Admin)
+                          </td>
+                        </tr>
+                      )}
+                      <tr className="hover:bg-[var(--neu-row-hover)] transition-colors">
+                        <td className="px-5 py-2.5">
+                          <div className="flex items-baseline gap-2 flex-wrap">
+                            <span className="font-semibold text-[var(--neu-text)] text-xs">
+                              {item.name}
+                            </span>
+                            <span className="text-[10.5px] text-[var(--neu-text-muted)] truncate max-w-[340px]">
+                              · {item.description}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
                             className={cn(
-                              'px-4 py-2 text-center transition-colors',
-                              isColFocused && 'bg-[var(--neu-accent-soft)]/30'
+                              'text-[10px] font-semibold px-2 py-0.5 rounded-md whitespace-nowrap',
+                              item.isEdit
+                                ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]'
+                                : 'text-[var(--neu-text-muted)] neu-inset-sm'
                             )}
                           >
-                            {isAdminRole ? (
-                              <div
-                                className="inline-flex items-center justify-center w-7 h-7 rounded-xl bg-[var(--neu-green-soft)] text-[var(--neu-green)]"
-                                title="Admin memiliki akses penuh secara permanen"
-                              >
-                                <Lock size={12} strokeWidth={2.4} />
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleMatrixPermission(r, mod.id)}
-                                className={cn(
-                                  'w-7 h-7 rounded-xl transition-all inline-flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95',
-                                  isPermitted
-                                    ? 'bg-[var(--neu-green-bar)] text-white shadow-sm'
-                                    : 'neu-inset-sm text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
-                                )}
-                                title={`Klik untuk ${isPermitted ? 'mencabut' : 'memberikan'} izin ${mod.name} untuk role ${r.name}`}
-                              >
-                                {isPermitted ? (
-                                  <Check size={14} strokeWidth={3} />
-                                ) : (
-                                  <X size={13} strokeWidth={2.4} />
-                                )}
-                              </button>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
+                            {item.category}
+                          </span>
+                        </td>
+                        {roles.map((r) => {
+                          const isPermitted = r.permissions.includes(item.id);
+                          const isAdminRole = r.roleId === 'admin';
+                          const isColFocused = focusedRoleId === r.roleId;
+
+                          return (
+                            <td
+                              key={r.roleId}
+                              className={cn(
+                                'px-4 py-2 text-center transition-colors',
+                                isColFocused && 'bg-[var(--neu-accent-soft)]/30'
+                              )}
+                            >
+                              {isAdminRole ? (
+                                <div
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-xl bg-[var(--neu-green-soft)] text-[var(--neu-green)]"
+                                  title="Admin memiliki akses penuh secara permanen"
+                                >
+                                  <Lock size={12} strokeWidth={2.4} />
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleMatrixPermission(r, item.id)}
+                                  className={cn(
+                                    'w-7 h-7 rounded-xl transition-all inline-flex items-center justify-center cursor-pointer hover:scale-105 active:scale-95',
+                                    isPermitted
+                                      ? 'bg-[var(--neu-green-bar)] text-white shadow-sm'
+                                      : 'neu-inset-sm text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                                  )}
+                                  title={`Klik untuk ${isPermitted ? 'mencabut' : 'memberikan'} izin ${item.name} untuk role ${r.name}`}
+                                >
+                                  {isPermitted ? (
+                                    <Check size={14} strokeWidth={3} />
+                                  ) : (
+                                    <X size={13} strokeWidth={2.4} />
+                                  )}
+                                </button>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>
@@ -990,16 +1044,27 @@ const RoleFormModal: React.FC<RoleFormModalProps> = ({
     );
   };
 
+  const modulePermCount = permissions.filter((p) => MODULE_ID_SET.has(p)).length;
+  const editPermCount = permissions.filter((p) => EDIT_ID_SET.has(p)).length;
+
   const handleSelectAll = () => {
-    setPermissions(APP_MODULES.map((m) => m.id));
+    setPermissions((prev) => Array.from(new Set([...prev, ...APP_MODULES.map((m) => m.id)])));
   };
 
   const handleDeselectAll = () => {
     if (isSystemAdmin) {
-      setPermissions(['admin-roles', 'admin-users']);
+      setPermissions((prev) => Array.from(new Set([...prev.filter((p) => EDIT_ID_SET.has(p)), 'admin-roles', 'admin-users'])));
     } else {
-      setPermissions([]);
+      setPermissions((prev) => prev.filter((p) => EDIT_ID_SET.has(p)));
     }
+  };
+
+  const handleSelectAllEdits = () => {
+    setPermissions((prev) => Array.from(new Set([...prev, ...EDIT_PERMISSIONS.map((p) => p.id)])));
+  };
+
+  const handleDeselectAllEdits = () => {
+    setPermissions((prev) => prev.filter((p) => MODULE_ID_SET.has(p)));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1251,7 +1316,7 @@ const RoleFormModal: React.FC<RoleFormModalProps> = ({
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                Izin Akses Modul ({permissions.length} dari {APP_MODULES.length})
+                Izin Akses Modul ({modulePermCount} dari {APP_MODULES.length})
               </label>
               <div className="space-x-2 text-[10.5px]">
                 <button
@@ -1272,7 +1337,7 @@ const RoleFormModal: React.FC<RoleFormModalProps> = ({
               </div>
             </div>
 
-            <div className="neu-inset-sm rounded-xl divide-y divide-[var(--neu-divider)] max-h-48 overflow-y-auto">
+            <div className="neu-inset-sm rounded-xl divide-y divide-[var(--neu-divider)] max-h-44 overflow-y-auto">
               {APP_MODULES.map((mod) => {
                 const checked = permissions.includes(mod.id);
                 return (
@@ -1293,6 +1358,58 @@ const RoleFormModal: React.FC<RoleFormModalProps> = ({
                       checked={checked}
                       onChange={() => togglePermission(mod.id)}
                       className="w-4 h-4 accent-[var(--neu-accent)] rounded cursor-pointer"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[10.5px] font-bold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                Izin Edit Fitur ({editPermCount} dari {EDIT_PERMISSIONS.length})
+              </label>
+              <div className="space-x-2 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={handleSelectAllEdits}
+                  className="font-semibold text-[var(--neu-accent)] hover:underline cursor-pointer"
+                >
+                  Pilih Semua
+                </button>
+                <span className="text-[var(--neu-divider)]">|</span>
+                <button
+                  type="button"
+                  onClick={handleDeselectAllEdits}
+                  className="font-semibold text-[var(--neu-text-muted)] hover:underline cursor-pointer"
+                >
+                  Admin Saja
+                </button>
+              </div>
+            </div>
+
+            <div className="neu-inset-sm rounded-xl divide-y divide-[var(--neu-divider)] max-h-44 overflow-y-auto">
+              {EDIT_PERMISSIONS.map((perm) => {
+                const checked = permissions.includes(perm.id);
+                return (
+                  <label
+                    key={perm.id}
+                    className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-[var(--neu-row-hover)] cursor-pointer select-none text-xs transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[var(--neu-text)] block text-[11.5px]">
+                        {perm.name}
+                      </span>
+                      <span className="text-[9.5px] text-[var(--neu-text-muted)] block">
+                        {perm.description}
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePermission(perm.id)}
+                      className="w-4 h-4 accent-[var(--neu-accent)] rounded cursor-pointer shrink-0"
                     />
                   </label>
                 );

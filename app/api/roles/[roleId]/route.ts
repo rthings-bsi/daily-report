@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { requireUserContext, respondError, ApiError } from '@/lib/api-helpers';
-import { APP_MODULES } from '@/lib/roles';
+import { getValidPermissionIdSet } from '@/lib/roles';
 
 interface RouteContext {
   params: Promise<{ roleId: string }>;
@@ -65,8 +65,8 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     }
 
     if (permissions !== undefined) {
-      const validModuleIds = new Set(APP_MODULES.map((m) => m.id));
-      let safePerms = permissions.filter((p) => validModuleIds.has(p));
+      const validModuleIds = getValidPermissionIdSet();
+      const safePerms = permissions.filter((p) => validModuleIds.has(p));
       // For built-in admin, ensure essential permissions are always preserved
       if (existing.roleId === 'admin') {
         const requiredAdminPerms = ['admin-roles', 'admin-users', 'dashboard'];

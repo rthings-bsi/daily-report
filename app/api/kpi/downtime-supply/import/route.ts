@@ -21,7 +21,13 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:edit-tabs',
+      'Forbidden: role Anda tidak memiliki izin mengupload data tab pendukung KPI'
+    );
   if (permErr) return permErr;
 
   try {

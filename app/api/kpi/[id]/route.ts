@@ -45,7 +45,13 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:edit-matrix',
+      'Forbidden: hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengubah tabel ini'
+    );
   if (permErr) return permErr;
 
   try {
@@ -190,7 +196,13 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:edit-matrix',
+      'Forbidden: hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengubah tabel ini'
+    );
   if (permErr) return permErr;
 
   try {

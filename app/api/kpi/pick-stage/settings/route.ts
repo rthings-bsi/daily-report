@@ -37,12 +37,13 @@ export async function GET(req: NextRequest) {
 export async function PUT(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json(
-      { error: 'Forbidden: hanya Admin yang dapat mengubah SLoc Picking' },
-      { status: 403 }
-    );
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengubah SLoc Picking'
+  );
+  if (permErr) return permErr;
 
   try {
     const body = (await req.json()) as { slocs?: unknown };

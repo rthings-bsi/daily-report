@@ -17,6 +17,7 @@ import { ensureDefaultMachineMaster } from '@/lib/kpi-downtime-supply-server';
 import {
   buildKpiAssessmentWhere,
   canManageKpiData,
+  canManageKpiMaster,
   getKpiModuleLinkForOwner,
   resolveKpiModuleQueryScope,
   resolveKpiOwnerFilter,
@@ -287,7 +288,7 @@ export async function GET(req: NextRequest) {
       page,
       limit,
       canManage: canManageKpiData(ctx),
-      canManageMachines: ctx.isAdmin,
+      canManageMachines: canManageKpiMaster(ctx),
       effectiveOwner: owner,
       allowedGudangs: scope.allowedGudangs,
       lockedGudangId:
@@ -304,7 +305,13 @@ export async function DELETE(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:edit-tabs',
+      'Forbidden: role Anda tidak memiliki izin menghapus data tab pendukung KPI'
+    );
   if (permErr) return permErr;
 
   try {

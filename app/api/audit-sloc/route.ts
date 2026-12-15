@@ -420,12 +420,12 @@ export async function DELETE(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  if (!ctx.isAdmin) {
-    return NextResponse.json(
-      { error: 'Akses ditolak: hanya admin yang dapat menghapus sesi audit' },
-      { status: 403 }
-    );
-  }
+  const permErr = requirePermission(
+    ctx,
+    'audit-sloc:delete',
+    'Akses ditolak: role Anda tidak memiliki izin untuk menghapus sesi audit'
+  );
+  if (permErr) return permErr;
 
   try {
     const { searchParams } = new URL(req.url);

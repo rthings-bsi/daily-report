@@ -34,9 +34,13 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengubah template KPI'
+  );
+  if (permErr) return permErr;
 
   try {
     const body = (await req.json()) as {

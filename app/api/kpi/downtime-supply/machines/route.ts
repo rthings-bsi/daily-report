@@ -81,9 +81,13 @@ async function upsertMachineAndSyncRecords(
 export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengelola Master Mesin Downtime'
+  );
+  if (permErr) return permErr;
 
   try {
     await ensureDefaultMachineMaster();
@@ -106,9 +110,13 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengelola Master Mesin Downtime'
+  );
+  if (permErr) return permErr;
 
   try {
     const body = (await req.json()) as {
@@ -180,9 +188,13 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
-  if (!ctx.isAdmin) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  }
+
+  const permErr = requirePermission(
+    ctx,
+    'kpi:manage-master',
+    'Forbidden: role Anda tidak memiliki izin mengelola Master Mesin Downtime'
+  );
+  if (permErr) return permErr;
 
   try {
     const { searchParams } = new URL(req.url);

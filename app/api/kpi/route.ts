@@ -5,7 +5,10 @@ import { DEFAULT_KPI_SIGNOFF } from '@/lib/kpi';
 import {
   buildKpiAssessmentWhere,
   buildKpiModuleRecordWhere,
-  canManageKpiData,
+  canEditKpiMatrix,
+  canEditKpiTabs,
+  canManageKpiMaster,
+  canManageKpiScorecard,
   ensureDefaultKpiTemplate,
   getKpiSlowMovingPlanForOwner,
   KPI_OWNER_ALL,
@@ -323,8 +326,11 @@ export async function GET(req: NextRequest) {
         pickStage: pickStageByYear,
         materialQuality: materialQualityByYear,
       },
-      canManage: canManageKpiData(ctx),
-      canManageTemplates: ctx.isAdmin,
+      canEditMatrix: canEditKpiMatrix(ctx),
+      canManageScorecard: canManageKpiScorecard(ctx),
+      canEditTabs: canEditKpiTabs(ctx),
+      canManage: canManageKpiScorecard(ctx) || canEditKpiTabs(ctx) || canEditKpiMatrix(ctx),
+      canManageTemplates: canManageKpiMaster(ctx),
       isGlobalScope: scope.isGlobal,
       currentUsername: ctx.username,
       effectiveOwner: assessmentOwner.isAllOwners
@@ -346,7 +352,13 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr = requirePermission(ctx, 'kpi');
+  const permErr =
+    requirePermission(ctx, 'kpi') ??
+    requirePermission(
+      ctx,
+      'kpi:manage-scorecard',
+      'Forbidden: role Anda tidak memiliki izin membuat Scorecard KPI'
+    );
   if (permErr) return permErr;
 
   try {
