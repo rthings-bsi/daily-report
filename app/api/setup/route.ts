@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { respondError } from "@/lib/api-helpers";
 import bcrypt from "bcryptjs";
 
 // GET /api/setup — one-time admin user creation
@@ -35,13 +36,8 @@ export async function GET() {
     });
 
     return NextResponse.json({ ok: true, username });
-  } catch (error: any) {
-    console.error("Setup error:", error);
-    return NextResponse.json({ 
-      error: "Setup failed", 
-      details: error.message,
-      stack: error.stack 
-    }, { status: 500 });
+  } catch (error: unknown) {
+    return respondError(error);
   }
 }
 

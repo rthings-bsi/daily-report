@@ -137,10 +137,11 @@ export function assertEmployeeAreaAccess(
 export function rethrowIfStalePrismaClient(err: unknown): never {
   const msg = err instanceof Error ? err.message : String(err);
   if (msg.includes("Unknown argument 'area'") || msg.includes("Unknown argument 'gudangIds'") || msg.includes('Unknown arg')) {
-    throw new ApiError(
-      503,
-      'Server dev masih memakai skema Prisma lama sebelum field Area ditambahkan. Silakan restart server Next.js (Ctrl+C lalu npm run dev), lalu coba lagi.'
-    );
+    const clientMsg =
+      process.env.NODE_ENV === 'production'
+        ? 'Sistem sedang memperbarui struktur data. Silakan muat ulang halaman dan coba lagi.'
+        : 'Server dev masih memakai skema Prisma lama sebelum field Area ditambahkan. Silakan restart server Next.js (Ctrl+C lalu npm run dev), lalu coba lagi.';
+    throw new ApiError(503, clientMsg);
   }
   throw err;
 }
@@ -513,48 +514,57 @@ export async function planKpiEmployeeImport(params: {
   };
 }
 
+const EMPLOYEE_CREATE_CHUNK_SIZE = 100;
+const EMPLOYEE_UPDATE_BATCH_SIZE = 6;
+
 export async function commitKpiEmployeeImport(plan: EmployeeImportPlan, username?: string | null) {
   const toCreate = plan.rows.filter((r) => r.action === 'create');
   const toUpdate = plan.rows.filter((r) => r.action === 'update' && r.matchedId);
 
   try {
-    await prisma.$transaction(async (tx) => {
-      for (const row of toUpdate) {
-        await tx.kpiEmployee.update({
-          where: { id: row.matchedId! },
-          data: {
-            name: row.name,
-            absentNo: row.absentNo,
-            jabatan: row.jabatan,
-            department: row.department,
-            division: row.division,
-            area: row.area,
-            gudangId: row.gudangId,
-            gudangIds: JSON.stringify(row.gudangIds),
-            defaultTemplateId: row.defaultTemplateId,
-            isActive: row.isActive,
-          },
-        });
-      }
+    // Hindari interactive $transaction ratusan query berurutan ke Supabase (default timeout 5s
+    // memicu "Transaction not found" pada PgBouncer / Vercel produksi).
+    for (let i = 0; i < toUpdate.length; i += EMPLOYEE_UPDATE_BATCH_SIZE) {
+      const batch = toUpdate.slice(i, i + EMPLOYEE_UPDATE_BATCH_SIZE);
+      await Promise.all(
+        batch.map((row) =>
+          prisma.kpiEmployee.update({
+            where: { id: row.matchedId! },
+            data: {
+              name: row.name,
+              absentNo: row.absentNo,
+              jabatan: row.jabatan,
+              department: row.department,
+              division: row.division,
+              area: row.area,
+              gudangId: row.gudangId,
+              gudangIds: JSON.stringify(row.gudangIds),
+              defaultTemplateId: row.defaultTemplateId,
+              isActive: row.isActive,
+            },
+          })
+        )
+      );
+    }
 
-      for (const row of toCreate) {
-        await tx.kpiEmployee.create({
-          data: {
-            name: row.name,
-            absentNo: row.absentNo,
-            jabatan: row.jabatan,
-            department: row.department,
-            division: row.division,
-            area: row.area,
-            gudangId: row.gudangId,
-            gudangIds: JSON.stringify(row.gudangIds),
-            defaultTemplateId: row.defaultTemplateId,
-            isActive: row.isActive,
-            createdBy: username || null,
-          },
-        });
-      }
-    });
+    for (let i = 0; i < toCreate.length; i += EMPLOYEE_CREATE_CHUNK_SIZE) {
+      const chunk = toCreate.slice(i, i + EMPLOYEE_CREATE_CHUNK_SIZE);
+      await prisma.kpiEmployee.createMany({
+        data: chunk.map((row) => ({
+          name: row.name,
+          absentNo: row.absentNo,
+          jabatan: row.jabatan,
+          department: row.department,
+          division: row.division,
+          area: row.area,
+          gudangId: row.gudangId,
+          gudangIds: JSON.stringify(row.gudangIds),
+          defaultTemplateId: row.defaultTemplateId,
+          isActive: row.isActive,
+          createdBy: username || null,
+        })),
+      });
+    }
   } catch (err) {
     rethrowIfStalePrismaClient(err);
   }

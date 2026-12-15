@@ -186,6 +186,11 @@ export function respondError(err: unknown): NextResponse {
     return NextResponse.json({ error: err.message }, { status: err.status });
   }
   console.error("[api] unexpected error:", err);
-  const msg = err instanceof Error ? err.message : "Internal server error";
+  const msg =
+    process.env.NODE_ENV === "production"
+      ? "Terjadi gangguan pada server saat memproses permintaan. Silakan coba beberapa saat lagi."
+      : err instanceof Error
+        ? err.message
+        : "Internal server error";
   return NextResponse.json({ error: msg }, { status: 500 });
 }

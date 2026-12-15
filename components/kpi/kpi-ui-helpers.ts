@@ -162,7 +162,9 @@ export async function parseApiJson<T = { error?: string }>(res: Response): Promi
       throw new Error('Sesi login berakhir. Silakan muat ulang halaman (F5) lalu login kembali.');
     }
     throw new Error(
-      `Respon server bukan JSON (HTTP ${res.status}). Coba muat ulang halaman (Ctrl+F5) atau restart server dev.`
+      process.env.NODE_ENV === 'production'
+        ? 'Terjadi gangguan pada server. Silakan muat ulang halaman (F5) dan coba lagi.'
+        : `Respon server bukan JSON (HTTP ${res.status}). Coba muat ulang halaman (Ctrl+F5) atau restart server dev.`
     );
   }
 }
