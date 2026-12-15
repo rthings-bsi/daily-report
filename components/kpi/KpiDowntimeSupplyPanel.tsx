@@ -168,7 +168,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
   const [machineModalOpen, setMachineModalOpen] = useState(false);
   const [editingMachineId, setEditingMachineId] = useState<string | null>(null);
   const [machineCodeInput, setMachineCodeInput] = useState('');
-  const [machineAreaInput, setMachineAreaInput] = useState('Area 01');
+  const [machineAreaInput, setMachineAreaInput] = useState('Existing');
   const [machineGudangInput, setMachineGudangInput] = useState<number>(4);
   const [savingMachine, setSavingMachine] = useState(false);
 
@@ -317,7 +317,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
   const openNewMachineModal = () => {
     setEditingMachineId(null);
     setMachineCodeInput('');
-    setMachineAreaInput('Area 01');
+    setMachineAreaInput('Existing');
     setMachineGudangInput(4);
     setMachineModalOpen(true);
   };
@@ -1253,7 +1253,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
                   required
                   value={machineAreaInput}
                   onChange={(e) => setMachineAreaInput(e.target.value)}
-                  placeholder="Mis. Area 03"
+                  placeholder="Mis. Exspansi"
                   className="neu-input w-full h-9 px-3 rounded-xl font-bold"
                 />
               </div>

@@ -17,29 +17,70 @@ import {
   type SerializedKpiAssessment,
 } from './kpi-server';
 
+const EXSPANSI_GUDANG_13_MACHINES = new Set(['EXSW-502', 'EXSW-503', 'EBR-507', 'HZS-501']);
+
 export async function ensureDefaultMachineMaster(): Promise<MachineMasterItem[]> {
   if (!('kpiMachineMaster' in prisma) || !prisma.kpiMachineMaster) {
     return DEFAULT_KPI_MACHINES;
   }
 
-  const count = await prisma.kpiMachineMaster.count();
-  if (count === 0) {
-    for (const item of DEFAULT_KPI_MACHINES) {
-      await prisma.kpiMachineMaster.upsert({
-        where: { machineCode: item.machineCode },
-        update: {},
-        create: {
-          machineCode: item.machineCode,
-          area: item.area,
-          gudangId: item.gudangId,
-        },
-      });
-    }
-  }
-
-  return prisma.kpiMachineMaster.findMany({
+  let machines = await prisma.kpiMachineMaster.findMany({
     orderBy: [{ area: 'asc' }, { gudangId: 'asc' }, { machineCode: 'asc' }],
   });
+
+  if (machines.length === 0) {
+    await prisma.kpiMachineMaster.createMany({
+      data: DEFAULT_KPI_MACHINES.map((item) => ({
+        machineCode: item.machineCode,
+        area: item.area,
+        gudangId: item.gudangId,
+      })),
+    });
+    machines = await prisma.kpiMachineMaster.findMany({
+      orderBy: [{ area: 'asc' }, { gudangId: 'asc' }, { machineCode: 'asc' }],
+    });
+    return machines;
+  }
+
+  // Migrasi satu kali untuk data lama Area 01/02 -> Existing, Area 03 -> Exspansi (G13/G12)
+  const hasLegacyAreas = machines.some(
+    (m) => m.area === 'Area 01' || m.area === 'Area 02' || m.area === 'Area 03'
+  );
+  if (hasLegacyAreas) {
+    const legacyArea3G13 = Array.from(EXSPANSI_GUDANG_13_MACHINES);
+    await Promise.all([
+      prisma.kpiMachineMaster.updateMany({
+        where: { area: { in: ['Area 01', 'Area 02'] } },
+        data: { area: 'Existing' },
+      }),
+      prisma.kpiDowntimeSupplyRecord.updateMany({
+        where: { area: { in: ['Area 01', 'Area 02'] } },
+        data: { area: 'Existing' },
+      }),
+      prisma.kpiMachineMaster.updateMany({
+        where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
+        data: { area: 'Exspansi', gudangId: 13 },
+      }),
+      prisma.kpiDowntimeSupplyRecord.updateMany({
+        where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
+        data: { area: 'Exspansi', gudangId: 13 },
+      }),
+      prisma.kpiMachineMaster.updateMany({
+        where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
+        data: { area: 'Exspansi', gudangId: 12 },
+      }),
+      prisma.kpiDowntimeSupplyRecord.updateMany({
+        where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
+        data: { area: 'Exspansi', gudangId: 12 },
+      }),
+    ]);
+
+    machines = await prisma.kpiMachineMaster.findMany({
+      orderBy: [{ area: 'asc' }, { gudangId: 'asc' }, { machineCode: 'asc' }],
+    });
+  }
+
+  return machines;
 }
 
 export async function collectDowntimeSupplySyncEntries(
