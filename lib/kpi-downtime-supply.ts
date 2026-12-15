@@ -48,7 +48,7 @@ export const DEFAULT_KPI_MACHINES: Omit<MachineMasterItem, 'id'>[] = [
   { machineCode: 'DEB-505', area: 'Existing', gudangId: 4 },
   { machineCode: 'EBR-511', area: 'Existing', gudangId: 4 },
   { machineCode: 'EBR-515', area: 'Existing', gudangId: 4 },
-  // Exspansi (ex Area 03) — Gudang 12 kecuali EXSW-502, EXSW-503, EBR-507, HZS-501 (Gudang 13)
+  // Exspansi (ex Area 03) — Gudang 12 kecuali DEB-510, EXSW-502, EXSW-503, EBR-507, HZS-501 (Gudang 13)
   { machineCode: 'CUTC-521', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'CUTC-522', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'CUTC-525', area: 'Exspansi', gudangId: 12 },
@@ -57,7 +57,7 @@ export const DEFAULT_KPI_MACHINES: Omit<MachineMasterItem, 'id'>[] = [
   { machineCode: 'CUTP-509', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'CUTP-510', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'CUTP-512', area: 'Exspansi', gudangId: 12 },
-  { machineCode: 'DEB-510', area: 'Exspansi', gudangId: 12 },
+  { machineCode: 'DEB-510', area: 'Exspansi', gudangId: 13 },
   { machineCode: 'DEB-511', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'EXSW-501', area: 'Exspansi', gudangId: 12 },
   { machineCode: 'EXSW-502', area: 'Exspansi', gudangId: 13 },

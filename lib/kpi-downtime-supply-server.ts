@@ -17,7 +17,13 @@ import {
   type SerializedKpiAssessment,
 } from './kpi-server';
 
-const EXSPANSI_GUDANG_13_MACHINES = new Set(['EXSW-502', 'EXSW-503', 'EBR-507', 'HZS-501']);
+const EXSPANSI_GUDANG_13_MACHINES = new Set([
+  'DEB-510',
+  'EXSW-502',
+  'EXSW-503',
+  'EBR-507',
+  'HZS-501',
+]);
 
 export async function ensureDefaultMachineMaster(): Promise<MachineMasterItem[]> {
   if (!('kpiMachineMaster' in prisma) || !prisma.kpiMachineMaster) {
@@ -43,37 +49,57 @@ export async function ensureDefaultMachineMaster(): Promise<MachineMasterItem[]>
   }
 
   // Migrasi satu kali untuk data lama Area 01/02 -> Existing, Area 03 -> Exspansi (G13/G12)
+  // serta pastikan mesin Exspansi Gudang 13 (termasuk DEB-510) tidak tertinggal di Gudang 12
+  const legacyArea3G13 = Array.from(EXSPANSI_GUDANG_13_MACHINES);
   const hasLegacyAreas = machines.some(
     (m) => m.area === 'Area 01' || m.area === 'Area 02' || m.area === 'Area 03'
   );
-  if (hasLegacyAreas) {
-    const legacyArea3G13 = Array.from(EXSPANSI_GUDANG_13_MACHINES);
-    await Promise.all([
-      prisma.kpiMachineMaster.updateMany({
-        where: { area: { in: ['Area 01', 'Area 02'] } },
-        data: { area: 'Existing' },
-      }),
-      prisma.kpiDowntimeSupplyRecord.updateMany({
-        where: { area: { in: ['Area 01', 'Area 02'] } },
-        data: { area: 'Existing' },
-      }),
-      prisma.kpiMachineMaster.updateMany({
-        where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
-        data: { area: 'Exspansi', gudangId: 13 },
-      }),
-      prisma.kpiDowntimeSupplyRecord.updateMany({
-        where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
-        data: { area: 'Exspansi', gudangId: 13 },
-      }),
-      prisma.kpiMachineMaster.updateMany({
-        where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
-        data: { area: 'Exspansi', gudangId: 12 },
-      }),
-      prisma.kpiDowntimeSupplyRecord.updateMany({
-        where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
-        data: { area: 'Exspansi', gudangId: 12 },
-      }),
-    ]);
+  const needsExspansiG13Sync = machines.some(
+    (m) => m.area === 'Exspansi' && EXSPANSI_GUDANG_13_MACHINES.has(m.machineCode) && m.gudangId !== 13
+  );
+  if (hasLegacyAreas || needsExspansiG13Sync) {
+    const tasks: Promise<unknown>[] = [];
+    if (hasLegacyAreas) {
+      tasks.push(
+        prisma.kpiMachineMaster.updateMany({
+          where: { area: { in: ['Area 01', 'Area 02'] } },
+          data: { area: 'Existing' },
+        }),
+        prisma.kpiDowntimeSupplyRecord.updateMany({
+          where: { area: { in: ['Area 01', 'Area 02'] } },
+          data: { area: 'Existing' },
+        }),
+        prisma.kpiMachineMaster.updateMany({
+          where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
+          data: { area: 'Exspansi', gudangId: 13 },
+        }),
+        prisma.kpiDowntimeSupplyRecord.updateMany({
+          where: { area: 'Area 03', machineCode: { in: legacyArea3G13 } },
+          data: { area: 'Exspansi', gudangId: 13 },
+        }),
+        prisma.kpiMachineMaster.updateMany({
+          where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
+          data: { area: 'Exspansi', gudangId: 12 },
+        }),
+        prisma.kpiDowntimeSupplyRecord.updateMany({
+          where: { area: 'Area 03', machineCode: { notIn: legacyArea3G13 } },
+          data: { area: 'Exspansi', gudangId: 12 },
+        })
+      );
+    }
+    if (needsExspansiG13Sync) {
+      tasks.push(
+        prisma.kpiMachineMaster.updateMany({
+          where: { area: 'Exspansi', machineCode: { in: legacyArea3G13 }, gudangId: { not: 13 } },
+          data: { gudangId: 13 },
+        }),
+        prisma.kpiDowntimeSupplyRecord.updateMany({
+          where: { area: 'Exspansi', machineCode: { in: legacyArea3G13 }, gudangId: { not: 13 } },
+          data: { gudangId: 13 },
+        })
+      );
+    }
+    await Promise.all(tasks);
 
     machines = await prisma.kpiMachineMaster.findMany({
       orderBy: [{ area: 'asc' }, { gudangId: 'asc' }, { machineCode: 'asc' }],
