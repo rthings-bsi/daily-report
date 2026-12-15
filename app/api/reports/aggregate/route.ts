@@ -122,41 +122,9 @@ export async function GET(req: NextRequest) {
       ...(detail ? { rawMovements: true, rawStocks: true } : {}),
     } as const;
 
-    const latestSession = await prisma.reportSession.findFirst({
-      where,
-      orderBy: { createdAt: "desc" },
-      select: baseSelect,
-    });
-
-    if (!latestSession) {
-      return NextResponse.json({
-        movements: [],
-        stocks: [],
-        stockCards: [],
-        customerStockSummaries: [],
-        stats: null,
-        movementSummaries: [],
-        stockSummaries: [],
-        sessionCount: 0,
-        sessions: [],
-      });
-    }
-
+    let latestSession: any = null;
     let otherSessions: any[] = [];
     if (hasDateFilter) {
-      const inRange = await prisma.movementSummary.findMany({
-        where: {
-          dateStr: {
-            ...(start ? { gte: start } : {}),
-            ...(end ? { lte: end } : {}),
-          },
-        },
-        distinct: ["reportSessionId"],
-        select: { reportSessionId: true },
-      });
-      const idSet = new Set(inRange.map((r) => r.reportSessionId));
-      idSet.add(latestSession.reportSessionId);
-
       const legacyDateFilter: Record<string, string> = {};
       if (start) {
         const d = new Date(start);
@@ -168,15 +136,51 @@ export async function GET(req: NextRequest) {
         d.setDate(d.getDate() + 7);
         legacyDateFilter.lte = d.toISOString().split("T")[0];
       }
-      const noSummarySessions = await prisma.reportSession.findMany({
-        where: {
-          ...where,
-          rawMovements: { not: null },
-          movementSummaries: { none: {} },
-          dateStr: legacyDateFilter,
-        },
-        select: { reportSessionId: true },
-      });
+
+      const [foundLatest, inRange, noSummarySessions] = await Promise.all([
+        prisma.reportSession.findFirst({
+          where,
+          orderBy: { createdAt: "desc" },
+          select: baseSelect,
+        }),
+        prisma.movementSummary.findMany({
+          where: {
+            dateStr: {
+              ...(start ? { gte: start } : {}),
+              ...(end ? { lte: end } : {}),
+            },
+          },
+          distinct: ["reportSessionId"],
+          select: { reportSessionId: true },
+        }),
+        prisma.reportSession.findMany({
+          where: {
+            ...where,
+            rawMovements: { not: null },
+            movementSummaries: { none: {} },
+            dateStr: legacyDateFilter,
+          },
+          select: { reportSessionId: true },
+        }),
+      ]);
+
+      latestSession = foundLatest;
+      if (!latestSession) {
+        return NextResponse.json({
+          movements: [],
+          stocks: [],
+          stockCards: [],
+          customerStockSummaries: [],
+          stats: null,
+          movementSummaries: [],
+          stockSummaries: [],
+          sessionCount: 0,
+          sessions: [],
+        });
+      }
+
+      const idSet = new Set(inRange.map((r) => r.reportSessionId));
+      idSet.add(latestSession.reportSessionId);
       for (const s of noSummarySessions) idSet.add(s.reportSessionId);
 
       otherSessions = await prisma.reportSession.findMany({
@@ -199,6 +203,26 @@ export async function GET(req: NextRequest) {
         },
       });
     } else {
+      latestSession = await prisma.reportSession.findFirst({
+        where,
+        orderBy: { createdAt: "desc" },
+        select: baseSelect,
+      });
+
+      if (!latestSession) {
+        return NextResponse.json({
+          movements: [],
+          stocks: [],
+          stockCards: [],
+          customerStockSummaries: [],
+          stats: null,
+          movementSummaries: [],
+          stockSummaries: [],
+          sessionCount: 0,
+          sessions: [],
+        });
+      }
+
       otherSessions = await prisma.reportSession.findMany({
         where: {
           ...where,

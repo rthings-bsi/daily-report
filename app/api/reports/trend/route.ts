@@ -87,18 +87,6 @@ export async function GET(request: NextRequest) {
 
     let candidateSessionIds: string[] | undefined;
     if (start || end) {
-      const inRange = await prisma.movementSummary.findMany({
-        where: {
-          dateStr: {
-            ...(start ? { gte: start } : {}),
-            ...(end ? { lte: end } : {}),
-          },
-        },
-        distinct: ["reportSessionId"],
-        select: { reportSessionId: true },
-      });
-      const idSet = new Set(inRange.map((r) => r.reportSessionId));
-
       const dateFilter: Record<string, string> = {};
       if (start) {
         const d = new Date(start);
@@ -110,15 +98,30 @@ export async function GET(request: NextRequest) {
         d.setDate(d.getDate() + 7);
         dateFilter.lte = d.toISOString().split("T")[0];
       }
-      const noSummarySessions = await prisma.reportSession.findMany({
-        where: {
-          ...gudangWhere,
-          rawMovements: { not: null },
-          movementSummaries: { none: {} },
-          dateStr: dateFilter,
-        },
-        select: { reportSessionId: true },
-      });
+
+      const [inRange, noSummarySessions] = await Promise.all([
+        prisma.movementSummary.findMany({
+          where: {
+            dateStr: {
+              ...(start ? { gte: start } : {}),
+              ...(end ? { lte: end } : {}),
+            },
+          },
+          distinct: ["reportSessionId"],
+          select: { reportSessionId: true },
+        }),
+        prisma.reportSession.findMany({
+          where: {
+            ...gudangWhere,
+            rawMovements: { not: null },
+            movementSummaries: { none: {} },
+            dateStr: dateFilter,
+          },
+          select: { reportSessionId: true },
+        }),
+      ]);
+
+      const idSet = new Set(inRange.map((r) => r.reportSessionId));
       for (const s of noSummarySessions) idSet.add(s.reportSessionId);
 
       candidateSessionIds = Array.from(idSet);

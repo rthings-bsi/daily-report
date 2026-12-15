@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { invalidateRoleAuthCache } from '@/lib/auth';
 import { requireUserContext, respondError, ApiError } from '@/lib/api-helpers';
 import { DEFAULT_ROLES, getValidPermissionIdSet } from '@/lib/roles';
 
@@ -23,6 +24,7 @@ async function ensureDefaultRoles() {
         },
       });
     }
+    invalidateRoleAuthCache();
   }
 }
 
@@ -145,6 +147,7 @@ export async function POST(req: NextRequest) {
         permissions: JSON.stringify(safePerms),
       },
     });
+    invalidateRoleAuthCache(cleanRoleId);
 
     return NextResponse.json(
       {

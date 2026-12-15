@@ -71,6 +71,8 @@ model ReportSession {
   @@index([gudangId])
   @@index([dateStr])
   @@index([dateStr, gudangId])
+  @@index([createdAt])
+  @@index([gudangId, createdAt])
 }
 
 model Movement {
@@ -316,6 +318,8 @@ model KpiAssessment {
   @@index([absentNo, periode])
   @@index([employeeName, periode])
   @@index([gudangId])
+  @@index([createdBy, periode])
+  @@index([createdBy, gudangId, periode])
 }
 
 model KpiMonthlyEntry {
@@ -349,6 +353,8 @@ model KpiUploadLog {
   uploadedBy      String
   summaryNote     String?
   createdAt       DateTime @default(now())
+
+  @@index([uploadedBy, createdAt])
 }
 
 model KpiSlowMovingRecord {
@@ -372,6 +378,7 @@ model KpiSlowMovingRecord {
   @@index([year, month, gudangId])
   @@index([sloc])
   @@index([material])
+  @@index([uploadedBy, year, gudangId])
 }
 
 model KpiSlowMovingPlan {
@@ -409,6 +416,7 @@ model KpiSetlRecord {
   @@index([postDate])
   @@index([isValid])
   @@index([sloc])
+  @@index([uploadedBy, year, gudangId])
 }
 
 model KpiModuleLink {
@@ -459,6 +467,7 @@ model KpiDowntimeSupplyRecord {
   @@index([tanggal])
   @@index([machineCode])
   @@index([isOnTime])
+  @@index([uploadedBy, year, gudangId])
 }
 
 model KpiChangeBatchRecord {
@@ -490,6 +499,7 @@ model KpiChangeBatchRecord {
   @@index([isChangeBatch])
   @@index([matDoc])
   @@index([sloc])
+  @@index([uploadedBy, year, gudangId])
 }
 
 model KpiPickStageRecord {
@@ -527,6 +537,7 @@ model KpiPickStageRecord {
   @@index([failReason])
   @@index([deliveryNo])
   @@index([labelId])
+  @@index([uploadedBy, year, gudangId])
 }
 
 model KpiEmployee {
@@ -579,4 +590,5 @@ model KpiMaterialQualityRecord {
   @@index([isClosed])
   @@index([ncrNo])
   @@index([gudangId])
+  @@index([uploadedBy, year, gudangId])
 }

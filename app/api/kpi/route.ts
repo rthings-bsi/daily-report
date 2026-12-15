@@ -32,8 +32,6 @@ export async function GET(req: NextRequest) {
   if (permErr) return permErr;
 
   try {
-    await ensureDefaultKpiTemplate();
-
     const { searchParams } = new URL(req.url);
     const periodeParam = searchParams.get('periode');
     const deptParam = searchParams.get('department');
@@ -56,7 +54,18 @@ export async function GET(req: NextRequest) {
       ? {}
       : { uploadedBy: assessmentOwner.effectiveOwner ?? ctx.username };
 
-    const [assessments, templates, uploadLogs, availableOwners] = await Promise.all([
+    const [
+      assessments,
+      rawTemplates,
+      uploadLogs,
+      availableOwners,
+      slowMovingByYear,
+      setlByYear,
+      downtimeSupplyByYear,
+      changeBatchByYear,
+      pickStageByYear,
+      materialQualityByYear,
+    ] = await Promise.all([
       prisma.kpiAssessment.findMany({
         where,
         include: {
@@ -73,236 +82,247 @@ export async function GET(req: NextRequest) {
         take: 20,
       }),
       scope.isGlobal ? listKpiAvailableOwners(ctx) : Promise.resolve([] as string[]),
+      (async (): Promise<Record<number, { monthsCount: number; totalRows: number }>> => {
+        if (!('kpiSlowMovingRecord' in prisma) || !prisma.kpiSlowMovingRecord) return {};
+        const smGroups = await prisma.kpiSlowMovingRecord.groupBy({
+          by: ['year', 'month'],
+          where: moduleWhere,
+          _count: { id: true },
+        });
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of smGroups) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            { monthsCount: v.months.size, totalRows: v.totalRows },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<number, { monthsCount: number; totalRows: number; validRows: number }>
+      > => {
+        if (!('kpiSetlRecord' in prisma) || !prisma.kpiSetlRecord) return {};
+        const [setlAll, setlValid] = await Promise.all([
+          prisma.kpiSetlRecord.groupBy({
+            by: ['year', 'month'],
+            where: moduleWhere,
+            _count: { id: true },
+          }),
+          prisma.kpiSetlRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, isValid: true },
+            _count: { id: true },
+          }),
+        ]);
+        const validYearMap = new Map<number, number>();
+        for (const v of setlValid) validYearMap.set(v.year, v._count.id);
+
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of setlAll) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              validRows: validYearMap.get(Number(yr)) ?? 0,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
+        >
+      > => {
+        if (!('kpiDowntimeSupplyRecord' in prisma) || !prisma.kpiDowntimeSupplyRecord) return {};
+        const [dsAll, dsOnTime] = await Promise.all([
+          prisma.kpiDowntimeSupplyRecord.groupBy({
+            by: ['year', 'month'],
+            where: moduleWhere,
+            _count: { id: true },
+            _sum: { tungguBahan: true },
+          }),
+          prisma.kpiDowntimeSupplyRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, isOnTime: true },
+            _count: { id: true },
+          }),
+        ]);
+        const onTimeYearMap = new Map<number, number>();
+        for (const v of dsOnTime) onTimeYearMap.set(v.year, v._count.id);
+
+        const map: Record<number, { months: Set<number>; totalRows: number; totalMinutes: number }> =
+          {};
+        for (const g of dsAll) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0, totalMinutes: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          map[g.year].totalMinutes += g._sum.tungguBahan ?? 0;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              onTimeRows: onTimeYearMap.get(Number(yr)) ?? 0,
+              totalMinutes: Math.round(v.totalMinutes * 100) / 100,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          {
+            monthsCount: number;
+            totalRows: number;
+            changeBatchRows: number;
+            changeGradeRows: number;
+          }
+        >
+      > => {
+        if (!('kpiChangeBatchRecord' in prisma) || !prisma.kpiChangeBatchRecord) return {};
+        const [cbAll, cbErr, cbGrade] = await Promise.all([
+          prisma.kpiChangeBatchRecord.groupBy({
+            by: ['year', 'month'],
+            where: moduleWhere,
+            _count: { id: true },
+          }),
+          prisma.kpiChangeBatchRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, isChangeBatch: true },
+            _count: { id: true },
+          }),
+          prisma.kpiChangeBatchRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, changeType: 'change_grade' },
+            _count: { id: true },
+          }),
+        ]);
+        const errYearMap = new Map<number, number>();
+        for (const e of cbErr) errYearMap.set(e.year, e._count.id);
+        const gradeYearMap = new Map<number, number>();
+        for (const g of cbGrade) gradeYearMap.set(g.year, g._count.id);
+
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of cbAll) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              changeBatchRows: errYearMap.get(Number(yr)) ?? 0,
+              changeGradeRows: gradeYearMap.get(Number(yr)) ?? 0,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
+        >
+      > => {
+        if (!('kpiPickStageRecord' in prisma) || !prisma.kpiPickStageRecord) return {};
+        const [psAll, psAcc] = await Promise.all([
+          prisma.kpiPickStageRecord.groupBy({
+            by: ['year', 'month'],
+            where: moduleWhere,
+            _count: { id: true },
+          }),
+          prisma.kpiPickStageRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, isAccurate: true },
+            _count: { id: true },
+          }),
+        ]);
+        const accYearMap = new Map<number, number>();
+        for (const a of psAcc) accYearMap.set(a.year, a._count.id);
+
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of psAll) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => {
+            const accurateRows = accYearMap.get(Number(yr)) ?? 0;
+            return [
+              Number(yr),
+              {
+                monthsCount: v.months.size,
+                totalRows: v.totalRows,
+                accurateRows,
+                inaccurateRows: Math.max(0, v.totalRows - accurateRows),
+              },
+            ];
+          })
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
+        >
+      > => {
+        if (!('kpiMaterialQualityRecord' in prisma) || !prisma.kpiMaterialQualityRecord) return {};
+        const [mqAll, mqClosed] = await Promise.all([
+          prisma.kpiMaterialQualityRecord.groupBy({
+            by: ['year', 'month'],
+            where: moduleWhere,
+            _count: { id: true },
+          }),
+          prisma.kpiMaterialQualityRecord.groupBy({
+            by: ['year'],
+            where: { ...moduleWhere, isClosed: true },
+            _count: { id: true },
+          }),
+        ]);
+        const closedYearMap = new Map<number, number>();
+        for (const c of mqClosed) closedYearMap.set(c.year, c._count.id);
+
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of mqAll) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => {
+            const closedRows = closedYearMap.get(Number(yr)) ?? 0;
+            return [
+              Number(yr),
+              {
+                monthsCount: v.months.size,
+                totalRows: v.totalRows,
+                closedRows,
+                openRows: Math.max(0, v.totalRows - closedRows),
+              },
+            ];
+          })
+        );
+      })(),
     ]);
 
-    // Check raw data availability across supporting tabs
-    let slowMovingByYear: Record<number, { monthsCount: number; totalRows: number }> = {};
-    let setlByYear: Record<number, { monthsCount: number; totalRows: number; validRows: number }> = {};
-    let downtimeSupplyByYear: Record<
-      number,
-      { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
-    > = {};
-    let changeBatchByYear: Record<
-      number,
-      { monthsCount: number; totalRows: number; changeBatchRows: number; changeGradeRows: number }
-    > = {};
-    let pickStageByYear: Record<
-      number,
-      { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
-    > = {};
-
-    if ('kpiSlowMovingRecord' in prisma && prisma.kpiSlowMovingRecord) {
-      const smGroups = await prisma.kpiSlowMovingRecord.groupBy({
-        by: ['year', 'month'],
-        where: moduleWhere,
-        _count: { id: true },
-      });
-      const map: Record<number, { months: Set<number>; totalRows: number }> = {};
-      for (const g of smGroups) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-      }
-      slowMovingByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => [
-          Number(yr),
-          { monthsCount: v.months.size, totalRows: v.totalRows },
-        ])
-      );
-    }
-
-    if ('kpiSetlRecord' in prisma && prisma.kpiSetlRecord) {
-      const [setlAll, setlValid] = await Promise.all([
-        prisma.kpiSetlRecord.groupBy({
-          by: ['year', 'month'],
-          where: moduleWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiSetlRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, isValid: true },
-          _count: { id: true },
-        }),
-      ]);
-      const validYearMap = new Map<number, number>();
-      for (const v of setlValid) validYearMap.set(v.year, v._count.id);
-
-      const map: Record<number, { months: Set<number>; totalRows: number }> = {};
-      for (const g of setlAll) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-      }
-      setlByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => [
-          Number(yr),
-          {
-            monthsCount: v.months.size,
-            totalRows: v.totalRows,
-            validRows: validYearMap.get(Number(yr)) ?? 0,
-          },
-        ])
-      );
-    }
-
-    if ('kpiDowntimeSupplyRecord' in prisma && prisma.kpiDowntimeSupplyRecord) {
-      const [dsAll, dsOnTime] = await Promise.all([
-        prisma.kpiDowntimeSupplyRecord.groupBy({
-          by: ['year', 'month'],
-          where: moduleWhere,
-          _count: { id: true },
-          _sum: { tungguBahan: true },
-        }),
-        prisma.kpiDowntimeSupplyRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, isOnTime: true },
-          _count: { id: true },
-        }),
-      ]);
-      const onTimeYearMap = new Map<number, number>();
-      for (const v of dsOnTime) onTimeYearMap.set(v.year, v._count.id);
-
-      const map: Record<number, { months: Set<number>; totalRows: number; totalMinutes: number }> = {};
-      for (const g of dsAll) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0, totalMinutes: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-        map[g.year].totalMinutes += g._sum.tungguBahan ?? 0;
-      }
-      downtimeSupplyByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => [
-          Number(yr),
-          {
-            monthsCount: v.months.size,
-            totalRows: v.totalRows,
-            onTimeRows: onTimeYearMap.get(Number(yr)) ?? 0,
-            totalMinutes: Math.round(v.totalMinutes * 100) / 100,
-          },
-        ])
-      );
-    }
-
-    if ('kpiChangeBatchRecord' in prisma && prisma.kpiChangeBatchRecord) {
-      const [cbAll, cbErr, cbGrade] = await Promise.all([
-        prisma.kpiChangeBatchRecord.groupBy({
-          by: ['year', 'month'],
-          where: moduleWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiChangeBatchRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, isChangeBatch: true },
-          _count: { id: true },
-        }),
-        prisma.kpiChangeBatchRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, changeType: 'change_grade' },
-          _count: { id: true },
-        }),
-      ]);
-      const errYearMap = new Map<number, number>();
-      for (const e of cbErr) errYearMap.set(e.year, e._count.id);
-      const gradeYearMap = new Map<number, number>();
-      for (const g of cbGrade) gradeYearMap.set(g.year, g._count.id);
-
-      const map: Record<number, { months: Set<number>; totalRows: number }> = {};
-      for (const g of cbAll) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-      }
-      changeBatchByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => [
-          Number(yr),
-          {
-            monthsCount: v.months.size,
-            totalRows: v.totalRows,
-            changeBatchRows: errYearMap.get(Number(yr)) ?? 0,
-            changeGradeRows: gradeYearMap.get(Number(yr)) ?? 0,
-          },
-        ])
-      );
-    }
-
-    if ('kpiPickStageRecord' in prisma && prisma.kpiPickStageRecord) {
-      const [psAll, psAcc] = await Promise.all([
-        prisma.kpiPickStageRecord.groupBy({
-          by: ['year', 'month'],
-          where: moduleWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiPickStageRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, isAccurate: true },
-          _count: { id: true },
-        }),
-      ]);
-      const accYearMap = new Map<number, number>();
-      for (const a of psAcc) accYearMap.set(a.year, a._count.id);
-
-      const map: Record<number, { months: Set<number>; totalRows: number }> = {};
-      for (const g of psAll) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-      }
-      pickStageByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => {
-          const accurateRows = accYearMap.get(Number(yr)) ?? 0;
-          return [
-            Number(yr),
-            {
-              monthsCount: v.months.size,
-              totalRows: v.totalRows,
-              accurateRows,
-              inaccurateRows: Math.max(0, v.totalRows - accurateRows),
-            },
-          ];
-        })
-      );
-    }
-
-    let materialQualityByYear: Record<
-      number,
-      { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
-    > = {};
-    if ('kpiMaterialQualityRecord' in prisma && prisma.kpiMaterialQualityRecord) {
-      const [mqAll, mqClosed] = await Promise.all([
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['year', 'month'],
-          where: moduleWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['year'],
-          where: { ...moduleWhere, isClosed: true },
-          _count: { id: true },
-        }),
-      ]);
-      const closedYearMap = new Map<number, number>();
-      for (const c of mqClosed) closedYearMap.set(c.year, c._count.id);
-
-      const map: Record<number, { months: Set<number>; totalRows: number }> = {};
-      for (const g of mqAll) {
-        if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
-        map[g.year].months.add(g.month);
-        map[g.year].totalRows += g._count.id;
-      }
-      materialQualityByYear = Object.fromEntries(
-        Object.entries(map).map(([yr, v]) => {
-          const closedRows = closedYearMap.get(Number(yr)) ?? 0;
-          return [
-            Number(yr),
-            {
-              monthsCount: v.months.size,
-              totalRows: v.totalRows,
-              closedRows,
-              openRows: Math.max(0, v.totalRows - closedRows),
-            },
-          ];
-        })
-      );
-    }
+    const templates =
+      rawTemplates.length > 0 ? rawTemplates : [await ensureDefaultKpiTemplate()];
 
     return NextResponse.json({
       assessments: assessments.map(serializeKpiAssessment),

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
+import { invalidateUserAuthCache } from "@/lib/auth";
 import { requireUserContext, respondError, ApiError } from "@/lib/api-helpers";
 
 interface RouteContext {
@@ -108,6 +109,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
         updatedAt: true,
       },
     });
+    invalidateUserAuthCache(userId);
 
     return NextResponse.json(user);
   } catch (err) {
@@ -129,6 +131,7 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext) {
       throw new ApiError(400, "Tidak bisa menghapus akun sendiri");
     }
     await prisma.user.delete({ where: { userId } });
+    invalidateUserAuthCache(userId);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return respondError(err);

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { invalidateRoleAuthCache } from '@/lib/auth';
 import { requireUserContext, respondError, ApiError } from '@/lib/api-helpers';
 import { getValidPermissionIdSet } from '@/lib/roles';
 
@@ -81,6 +82,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       where: { roleId },
       data,
     });
+    invalidateRoleAuthCache(roleId);
 
     let perms: string[] = [];
     try {
@@ -142,6 +144,7 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext) {
     await prisma.roleConfig.delete({
       where: { roleId },
     });
+    invalidateRoleAuthCache(roleId);
 
     return NextResponse.json({ ok: true, deletedRoleId: roleId });
   } catch (err) {
