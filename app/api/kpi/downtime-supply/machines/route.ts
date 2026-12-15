@@ -5,7 +5,7 @@ import {
   ensureDefaultMachineMaster,
   syncDowntimeSupplyToAssessmentTx,
 } from '@/lib/kpi-downtime-supply-server';
-import { listAllKpiModuleLinksForYearsTx } from '@/lib/kpi-server';
+import { KPI_TX_OPTIONS, listAllKpiModuleLinksForYearsTx } from '@/lib/kpi-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,43 +39,46 @@ async function upsertMachineAndSyncRecords(
     throw new ApiError(400, 'Gudang harus di antara 1 sampai 14');
   }
 
-  return prisma.$transaction(async (tx) => {
-    const machine = await tx.kpiMachineMaster.upsert({
-      where: { machineCode },
-      update: { area, gudangId },
-      create: { machineCode, area, gudangId },
-    });
-
-    // Update historical records matching this machineCode so breakdowns stay consistent
-    const affectedYearsRows = await tx.kpiDowntimeSupplyRecord.findMany({
-      where: { machineCode },
-      select: { year: true },
-      distinct: ['year'],
-    });
-
-    await tx.kpiDowntimeSupplyRecord.updateMany({
-      where: { machineCode },
-      data: { area, gudangId },
-    });
-
-    if (affectedYearsRows.length > 0) {
-      const affectedYears = affectedYearsRows.map((r) => r.year);
-      const links = await listAllKpiModuleLinksForYearsTx(tx, {
-        moduleKey: 'wip_supply',
-        years: affectedYears,
+  return prisma.$transaction(
+    async (tx) => {
+      const machine = await tx.kpiMachineMaster.upsert({
+        where: { machineCode },
+        update: { area, gudangId },
+        create: { machineCode, area, gudangId },
       });
-      for (const link of links) {
-        await syncDowntimeSupplyToAssessmentTx(tx, {
-          year: link.year,
-          gudangId: link.gudangId,
-          assessmentId: link.linkedAssessmentId,
-          ownerUsername: link.owner,
-        });
-      }
-    }
 
-    return machine;
-  });
+      // Update historical records matching this machineCode so breakdowns stay consistent
+      const affectedYearsRows = await tx.kpiDowntimeSupplyRecord.findMany({
+        where: { machineCode },
+        select: { year: true },
+        distinct: ['year'],
+      });
+
+      await tx.kpiDowntimeSupplyRecord.updateMany({
+        where: { machineCode },
+        data: { area, gudangId },
+      });
+
+      if (affectedYearsRows.length > 0) {
+        const affectedYears = affectedYearsRows.map((r) => r.year);
+        const links = await listAllKpiModuleLinksForYearsTx(tx, {
+          moduleKey: 'wip_supply',
+          years: affectedYears,
+        });
+        for (const link of links) {
+          await syncDowntimeSupplyToAssessmentTx(tx, {
+            year: link.year,
+            gudangId: link.gudangId,
+            assessmentId: link.linkedAssessmentId,
+            ownerUsername: link.owner,
+          });
+        }
+      }
+
+      return machine;
+    },
+    KPI_TX_OPTIONS
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -141,36 +144,39 @@ export async function PATCH(req: NextRequest) {
         throw new ApiError(400, 'Data Kode Mesin, Area, dan Gudang (1-14) wajib valid');
       }
 
-      const machine = await prisma.$transaction(async (tx) => {
-        const updated = await tx.kpiMachineMaster.update({
-          where: { id: existing.id },
-          data: { machineCode: nextCode, area: nextArea, gudangId: nextGudang },
-        });
-        await tx.kpiDowntimeSupplyRecord.updateMany({
-          where: { machineCode: { in: [existing.machineCode, nextCode] } },
-          data: { area: nextArea, gudangId: nextGudang },
-        });
-        const affectedYearsRows = await tx.kpiDowntimeSupplyRecord.findMany({
-          where: { machineCode: { in: [existing.machineCode, nextCode] } },
-          select: { year: true },
-          distinct: ['year'],
-        });
-        if (affectedYearsRows.length > 0) {
-          const links = await listAllKpiModuleLinksForYearsTx(tx, {
-            moduleKey: 'wip_supply',
-            years: affectedYearsRows.map((r) => r.year),
+      const machine = await prisma.$transaction(
+        async (tx) => {
+          const updated = await tx.kpiMachineMaster.update({
+            where: { id: existing.id },
+            data: { machineCode: nextCode, area: nextArea, gudangId: nextGudang },
           });
-          for (const link of links) {
-            await syncDowntimeSupplyToAssessmentTx(tx, {
-              year: link.year,
-              gudangId: link.gudangId,
-              assessmentId: link.linkedAssessmentId,
-              ownerUsername: link.owner,
+          await tx.kpiDowntimeSupplyRecord.updateMany({
+            where: { machineCode: { in: [existing.machineCode, nextCode] } },
+            data: { area: nextArea, gudangId: nextGudang },
+          });
+          const affectedYearsRows = await tx.kpiDowntimeSupplyRecord.findMany({
+            where: { machineCode: { in: [existing.machineCode, nextCode] } },
+            select: { year: true },
+            distinct: ['year'],
+          });
+          if (affectedYearsRows.length > 0) {
+            const links = await listAllKpiModuleLinksForYearsTx(tx, {
+              moduleKey: 'wip_supply',
+              years: affectedYearsRows.map((r) => r.year),
             });
+            for (const link of links) {
+              await syncDowntimeSupplyToAssessmentTx(tx, {
+                year: link.year,
+                gudangId: link.gudangId,
+                assessmentId: link.linkedAssessmentId,
+                ownerUsername: link.owner,
+              });
+            }
           }
-        }
-        return updated;
-      });
+          return updated;
+        },
+        KPI_TX_OPTIONS
+      );
       return NextResponse.json({ ok: true, machine });
     }
 

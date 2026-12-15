@@ -10,24 +10,17 @@ import {
   canManageKpiMaster,
   canManageKpiScorecard,
   ensureDefaultKpiTemplate,
-  getKpiSlowMovingPlanForOwner,
   KPI_OWNER_ALL,
   listKpiAvailableOwners,
   resolveKpiAccessScope,
   resolveKpiOwnerFilter,
   resolveKpiWriteGudangId,
-  saveKpiModuleLinkForOwnerTx,
-  saveKpiSlowMovingPlanForOwnerTx,
+  KPI_TX_OPTIONS,
   serializeKpiAssessment,
   serializeKpiTemplate,
   upsertKpiAssessmentTx,
 } from '@/lib/kpi-server';
-import { syncDowntimeSupplyToAssessmentTx } from '@/lib/kpi-downtime-supply-server';
-import { syncChangeBatchToAssessmentTx } from '@/lib/kpi-change-batch-server';
-import { syncMaterialQualityToAssessmentTx } from '@/lib/kpi-material-quality-server';
-import { syncPickStageToAssessmentTx } from '@/lib/kpi-pick-stage-server';
-import { syncSetlToAssessmentTx } from '@/lib/kpi-setl-server';
-import { syncSlowMovingPlanToAssessmentTx } from '@/lib/kpi-slow-moving-server';
+import { collectAllKpiModulesData, saveAllKpiModuleLinksTx } from '@/lib/kpi-pull-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -363,7 +356,6 @@ export async function POST(req: NextRequest) {
 
   try {
     const scope = resolveKpiAccessScope(ctx);
-    const defaultTplRow = await ensureDefaultKpiTemplate();
     const body = (await req.json()) as {
       employeeName?: string;
       absentNo?: string;
@@ -389,7 +381,7 @@ export async function POST(req: NextRequest) {
     const tplRow =
       (body.templateId
         ? await prisma.kpiTemplate.findUnique({ where: { id: body.templateId } })
-        : null) ?? defaultTplRow;
+        : null) ?? (await ensureDefaultKpiTemplate());
     const tpl = serializeKpiTemplate(tplRow);
 
     const gudangScope = resolveKpiWriteGudangId(ctx, body.gudangId, true);
@@ -405,145 +397,54 @@ export async function POST(req: NextRequest) {
       },
     };
 
-    const result = await prisma.$transaction(async (tx) => {
-      const saved = await upsertKpiAssessmentTx(tx, {
-        templateId: tpl.id,
-        employeeName,
-        absentNo: body.absentNo?.trim() ?? '',
-        periode,
-        division: body.division?.trim() || tpl.division,
-        department: body.department?.trim() || tpl.department,
-        jabatan: body.jabatan?.trim() || tpl.jabatan,
-        gudangId: gudangScope,
-        formNo: tpl.formNo,
-        revision: tpl.revision,
-        sourceType: 'manual',
-        sourceFileName: null,
-        indicators: tpl.indicators,
-        gradeScale: tpl.gradeScale,
-        signOff,
-        entries: [],
-        mode: 'merge',
-        createdBy: ctx.username,
-        restrictCreatedBy: ctx.username,
-      });
-
-      let latestAssessment = saved.assessment;
-
-      if (autoPull) {
-        const existingSmPlan = await getKpiSlowMovingPlanForOwner(tx, {
+    const collected = autoPull
+      ? await collectAllKpiModulesData(prisma, {
           owner: ctx.username,
           year: periode,
           gudangId: moduleGudangId,
-        });
-        await saveKpiSlowMovingPlanForOwnerTx(tx, {
-          owner: ctx.username,
-          year: periode,
-          gudangId: moduleGudangId,
-          baselinePrevYearDecKg: existingSmPlan?.baselinePrevYearDecKg ?? null,
-          monthlyPlanKgJson: existingSmPlan?.monthlyPlanKgJson ?? '{}',
-          linkedAssessmentId: latestAssessment.id,
-          updatedBy: ctx.username,
-        });
-        const smSynced = await syncSlowMovingPlanToAssessmentTx(tx, {
-          year: periode,
-          gudangId: moduleGudangId,
-          assessmentId: latestAssessment.id,
-          ownerUsername: ctx.username,
-        });
-        if (smSynced) latestAssessment = smSynced;
+          indicators: tpl.indicators,
+        })
+      : null;
 
-        await saveKpiModuleLinkForOwnerTx(tx, {
-          owner: ctx.username,
-          moduleKey: 'setl_timeliness',
-          year: periode,
-          gudangId: moduleGudangId,
-          linkedAssessmentId: latestAssessment.id,
-          updatedBy: ctx.username,
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const saved = await upsertKpiAssessmentTx(tx, {
+          templateId: tpl.id,
+          employeeName,
+          absentNo: body.absentNo?.trim() ?? '',
+          periode,
+          division: body.division?.trim() || tpl.division,
+          department: body.department?.trim() || tpl.department,
+          jabatan: body.jabatan?.trim() || tpl.jabatan,
+          gudangId: gudangScope,
+          formNo: tpl.formNo,
+          revision: tpl.revision,
+          sourceType: 'manual',
+          sourceFileName: null,
+          indicators: tpl.indicators,
+          gradeScale: tpl.gradeScale,
+          signOff,
+          entries: collected?.entries ?? [],
+          mode: 'merge',
+          createdBy: ctx.username,
+          restrictCreatedBy: ctx.username,
         });
-        const setlSynced = await syncSetlToAssessmentTx(tx, {
-          year: periode,
-          gudangId: moduleGudangId,
-          assessmentId: latestAssessment.id,
-          ownerUsername: ctx.username,
-        });
-        if (setlSynced) latestAssessment = setlSynced;
 
-        if ('kpiDowntimeSupplyRecord' in tx && tx.kpiDowntimeSupplyRecord) {
-          await saveKpiModuleLinkForOwnerTx(tx, {
+        if (collected) {
+          await saveAllKpiModuleLinksTx(tx, {
             owner: ctx.username,
-            moduleKey: 'wip_supply',
             year: periode,
             gudangId: moduleGudangId,
-            linkedAssessmentId: latestAssessment.id,
+            assessmentId: saved.assessment.id,
             updatedBy: ctx.username,
+            existingSmPlan: collected.existingSmPlan,
           });
-          const dsSynced = await syncDowntimeSupplyToAssessmentTx(tx, {
-            year: periode,
-            gudangId: moduleGudangId,
-            assessmentId: latestAssessment.id,
-            ownerUsername: ctx.username,
-          });
-          if (dsSynced) latestAssessment = dsSynced;
         }
 
-        if ('kpiChangeBatchRecord' in tx && tx.kpiChangeBatchRecord) {
-          await saveKpiModuleLinkForOwnerTx(tx, {
-            owner: ctx.username,
-            moduleKey: 'change_batch',
-            year: periode,
-            gudangId: moduleGudangId,
-            linkedAssessmentId: latestAssessment.id,
-            updatedBy: ctx.username,
-          });
-          const cbSynced = await syncChangeBatchToAssessmentTx(tx, {
-            year: periode,
-            gudangId: moduleGudangId,
-            assessmentId: latestAssessment.id,
-            ownerUsername: ctx.username,
-          });
-          if (cbSynced) latestAssessment = cbSynced;
-        }
-
-        if ('kpiPickStageRecord' in tx && tx.kpiPickStageRecord) {
-          await saveKpiModuleLinkForOwnerTx(tx, {
-            owner: ctx.username,
-            moduleKey: 'pick_stage',
-            year: periode,
-            gudangId: moduleGudangId,
-            linkedAssessmentId: latestAssessment.id,
-            updatedBy: ctx.username,
-          });
-          const psSynced = await syncPickStageToAssessmentTx(tx, {
-            year: periode,
-            gudangId: moduleGudangId,
-            assessmentId: latestAssessment.id,
-            ownerUsername: ctx.username,
-          });
-          if (psSynced) latestAssessment = psSynced;
-        }
-
-        if ('kpiMaterialQualityRecord' in tx && tx.kpiMaterialQualityRecord) {
-          await saveKpiModuleLinkForOwnerTx(tx, {
-            owner: ctx.username,
-            moduleKey: 'material_quality',
-            year: periode,
-            gudangId: moduleGudangId,
-            linkedAssessmentId: latestAssessment.id,
-            updatedBy: ctx.username,
-          });
-          const mqSynced = await syncMaterialQualityToAssessmentTx(tx, {
-            year: periode,
-            gudangId: moduleGudangId,
-            assessmentId: latestAssessment.id,
-            ownerUsername: ctx.username,
-          });
-          if (mqSynced) latestAssessment = mqSynced;
-        }
-      }
-
-      return latestAssessment;
-    });
+        return saved.assessment;
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json(result, { status: 201 });
   } catch (err) {

@@ -5,6 +5,7 @@ import {
   buildKpiAssessmentWhere,
   ensureDefaultKpiTemplate,
   KPI_OWNER_ALL,
+  KPI_TX_OPTIONS,
 } from '@/lib/kpi-server';
 import {
   assertEmployeeAreaAccess,
@@ -287,15 +288,18 @@ export async function DELETE(req: NextRequest) {
     }
 
     let deletedCount = 0;
-    await prisma.$transaction(async (tx) => {
-      for (let i = 0; i < ids.length; i += DELETE_CHUNK_SIZE) {
-        const chunk = ids.slice(i, i + DELETE_CHUNK_SIZE);
-        const res = await tx.kpiEmployee.deleteMany({
-          where: { id: { in: chunk } },
-        });
-        deletedCount += res.count;
-      }
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        for (let i = 0; i < ids.length; i += DELETE_CHUNK_SIZE) {
+          const chunk = ids.slice(i, i + DELETE_CHUNK_SIZE);
+          const res = await tx.kpiEmployee.deleteMany({
+            where: { id: { in: chunk } },
+          });
+          deletedCount += res.count;
+        }
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json({ ok: true, deletedCount });
   } catch (err) {

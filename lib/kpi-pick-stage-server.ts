@@ -1,12 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { ApiError } from './api-helpers';
 import { prisma } from './db';
-import {
-  computeAssessmentSummary,
-  evaluateKpiEntry,
-  type KpiComputedEntry,
-  type KpiMonthlyEntryInput,
-} from './kpi';
+import { type KpiIndicatorRule, type KpiMonthlyEntryInput } from './kpi';
 import {
   computePickStageMonthlyMetrics,
   DEFAULT_PICKING_SLOCS,
@@ -16,14 +11,14 @@ import {
   type PickStageMonthlyInput,
 } from './kpi-pick-stage';
 import {
+  applySyncedKpiEntriesTx,
   buildKpiModuleSyncScopeWhere,
   formatKpiModuleScopeLabel,
   listAllKpiModuleLinksForYearsTx,
   serializeKpiAssessment,
+  type PrismaLike,
   type SerializedKpiAssessment,
 } from './kpi-server';
-
-type PrismaLike = Prisma.TransactionClient | typeof prisma;
 
 export async function getPickingSlocs(client: PrismaLike = prisma): Promise<string[]> {
   try {
@@ -43,6 +38,102 @@ export async function getPickingSlocs(client: PrismaLike = prisma): Promise<stri
   } catch {
     return [...DEFAULT_PICKING_SLOCS];
   }
+}
+
+export async function collectPickStageSyncEntries(
+  client: PrismaLike,
+  params: {
+    year: number;
+    gudangId: number;
+    gudangIds?: number[];
+    ownerUsername?: string;
+    indicators: KpiIndicatorRule[];
+  }
+): Promise<{ entries: KpiMonthlyEntryInput[]; totalCount: number; skipped: boolean }> {
+  if (!('kpiPickStageRecord' in client) || !client.kpiPickStageRecord) {
+    return { entries: [], totalCount: 0, skipped: true };
+  }
+
+  const rule = getDefaultPickStageRule(params.indicators);
+  if (!params.indicators.some((i) => i.code === rule.code)) {
+    return { entries: [], totalCount: 0, skipped: true };
+  }
+
+  const scopeWhere = buildKpiModuleSyncScopeWhere(
+    params.year,
+    params.gudangId,
+    params.gudangIds,
+    params.ownerUsername
+  );
+
+  const [allMonthGroups, accurateMonthGroups, noLabelMonthGroups, wrongSlocMonthGroups] =
+    await Promise.all([
+      client.kpiPickStageRecord.groupBy({
+        by: ['month'],
+        where: scopeWhere,
+        _count: { id: true },
+      }),
+      client.kpiPickStageRecord.groupBy({
+        by: ['month'],
+        where: { ...scopeWhere, isAccurate: true },
+        _count: { id: true },
+      }),
+      client.kpiPickStageRecord.groupBy({
+        by: ['month'],
+        where: { ...scopeWhere, failReason: 'no_label' },
+        _count: { id: true },
+      }),
+      client.kpiPickStageRecord.groupBy({
+        by: ['month'],
+        where: { ...scopeWhere, failReason: 'wrong_sloc' },
+        _count: { id: true },
+      }),
+    ]);
+
+  const accByMonth = new Map<number, number>();
+  for (const ag of accurateMonthGroups) accByMonth.set(ag.month, ag._count.id);
+  const noLblByMonth = new Map<number, number>();
+  for (const ng of noLabelMonthGroups) noLblByMonth.set(ng.month, ng._count.id);
+  const wrgByMonth = new Map<number, number>();
+  for (const wg of wrongSlocMonthGroups) wrgByMonth.set(wg.month, wg._count.id);
+
+  let totalRecords = 0;
+  const monthlyInputs: PickStageMonthlyInput[] = allMonthGroups.map((mg) => {
+    const totalCount = mg._count.id;
+    totalRecords += totalCount;
+    const accurateCount = accByMonth.get(mg.month) ?? 0;
+    return {
+      month: mg.month,
+      hasData: true,
+      totalCount,
+      accurateCount,
+      inaccurateCount: Math.max(0, totalCount - accurateCount),
+      noLabelCount: noLblByMonth.get(mg.month) ?? 0,
+      wrongSlocCount: wrgByMonth.get(mg.month) ?? 0,
+    };
+  });
+
+  const { months } = computePickStageMonthlyMetrics({
+    monthlyTotals: monthlyInputs,
+    indicatorRule: rule,
+  });
+
+  const scopeLabel = formatKpiModuleScopeLabel(params.gudangId, params.gudangIds);
+  const entries: KpiMonthlyEntryInput[] = [];
+  for (const mRow of months) {
+    if (mRow.hasData && mRow.achievementPct !== null) {
+      entries.push({
+        indicatorCode: rule.code,
+        month: mRow.month,
+        numerator: mRow.accurateCount,
+        denominator: mRow.totalCount,
+        achievementPct: mRow.achievementPct,
+        notes: `Auto-sync Pick & Stage (${scopeLabel}): ${mRow.accurateCount}/${mRow.totalCount} OK (${mRow.noLabelCount} desktop/no label · ${mRow.wrongSlocCount} salah SLoc)`,
+      });
+    }
+  }
+
+  return { entries, totalCount: totalRecords, skipped: false };
 }
 
 export async function syncPickStageToAssessmentTx(
@@ -66,146 +157,16 @@ export async function syncPickStageToAssessmentTx(
   if (!assessmentRow || assessmentRow.periode !== params.year) return null;
 
   const assessment = serializeKpiAssessment(assessmentRow);
-  const rule = getDefaultPickStageRule(assessment.indicators);
-  if (!assessment.indicators.some((i) => i.code === rule.code)) {
-    return null;
-  }
-
-  const owner = params.ownerUsername || assessmentRow.createdBy || undefined;
-  const scopeWhere = buildKpiModuleSyncScopeWhere(
-    params.year,
-    params.gudangId,
-    params.gudangIds,
-    owner
-  );
-
-  const [allMonthGroups, accurateMonthGroups, noLabelMonthGroups, wrongSlocMonthGroups] =
-    await Promise.all([
-      tx.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: scopeWhere,
-        _count: { id: true },
-      }),
-      tx.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, isAccurate: true },
-        _count: { id: true },
-      }),
-      tx.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'no_label' },
-        _count: { id: true },
-      }),
-      tx.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'wrong_sloc' },
-        _count: { id: true },
-      }),
-    ]);
-
-  const accByMonth = new Map<number, number>();
-  for (const ag of accurateMonthGroups) accByMonth.set(ag.month, ag._count.id);
-  const noLblByMonth = new Map<number, number>();
-  for (const ng of noLabelMonthGroups) noLblByMonth.set(ng.month, ng._count.id);
-  const wrgByMonth = new Map<number, number>();
-  for (const wg of wrongSlocMonthGroups) wrgByMonth.set(wg.month, wg._count.id);
-
-  const monthlyInputs: PickStageMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    const accurateCount = accByMonth.get(mg.month) ?? 0;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount,
-      accurateCount,
-      inaccurateCount: Math.max(0, totalCount - accurateCount),
-      noLabelCount: noLblByMonth.get(mg.month) ?? 0,
-      wrongSlocCount: wrgByMonth.get(mg.month) ?? 0,
-    };
+  const collected = await collectPickStageSyncEntries(tx, {
+    year: params.year,
+    gudangId: params.gudangId,
+    gudangIds: params.gudangIds,
+    ownerUsername: params.ownerUsername || assessmentRow.createdBy || undefined,
+    indicators: assessment.indicators,
   });
+  if (collected.skipped) return null;
 
-  const { months } = computePickStageMonthlyMetrics({
-    monthlyTotals: monthlyInputs,
-    indicatorRule: rule,
-  });
-
-  const inputMap = new Map<string, KpiMonthlyEntryInput>();
-  for (const e of assessment.entries) {
-    inputMap.set(`${e.indicatorCode}:${e.month}`, {
-      indicatorCode: e.indicatorCode,
-      month: e.month,
-      numerator: e.numerator,
-      denominator: e.denominator,
-      achievementPct: e.achievementPct,
-      notes: e.notes,
-    });
-  }
-
-  const scopeLabel = formatKpiModuleScopeLabel(params.gudangId, params.gudangIds);
-  for (const mRow of months) {
-    if (mRow.hasData && mRow.achievementPct !== null) {
-      inputMap.set(`${rule.code}:${mRow.month}`, {
-        indicatorCode: rule.code,
-        month: mRow.month,
-        numerator: mRow.accurateCount,
-        denominator: mRow.totalCount,
-        achievementPct: mRow.achievementPct,
-        notes: `Auto-sync Pick & Stage (${scopeLabel}): ${mRow.accurateCount}/${mRow.totalCount} OK (${mRow.noLabelCount} desktop/no label · ${mRow.wrongSlocCount} salah SLoc)`,
-      });
-    }
-  }
-
-  const indMap = new Map(assessment.indicators.map((i) => [i.code, i]));
-  const computedEntries: KpiComputedEntry[] = [];
-  for (const inp of inputMap.values()) {
-    const ind = indMap.get(inp.indicatorCode);
-    if (!ind) continue;
-    const evaluated = evaluateKpiEntry(inp, ind);
-    if (evaluated.achievementPct !== null) {
-      computedEntries.push(evaluated);
-    }
-  }
-
-  const summary = computeAssessmentSummary(
-    assessment.indicators,
-    computedEntries,
-    assessment.gradeScale
-  );
-
-  await tx.kpiAssessment.update({
-    where: { id: assessment.id },
-    data: {
-      avgScore: summary.avgScore,
-      finalGrade: summary.finalGrade,
-      activeMonths: summary.activeMonths,
-      monthlySummaryJson: JSON.stringify(summary.monthlySummary),
-    },
-  });
-
-  await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: assessment.id } });
-  if (computedEntries.length > 0) {
-    await tx.kpiMonthlyEntry.createMany({
-      data: computedEntries.map((ce) => ({
-        assessmentId: assessment.id,
-        indicatorCode: ce.indicatorCode,
-        month: ce.month,
-        numerator: ce.numerator,
-        denominator: ce.denominator,
-        achievementPct: ce.achievementPct,
-        tier: ce.tier,
-        tierScore: ce.tierScore,
-        points: ce.points,
-        notes: ce.notes,
-      })),
-    });
-  }
-
-  const updated = await tx.kpiAssessment.findUniqueOrThrow({
-    where: { id: assessment.id },
-    include: { entries: { orderBy: [{ month: 'asc' }] } },
-  });
-
-  return serializeKpiAssessment(updated);
+  return applySyncedKpiEntriesTx(tx, assessment, collected.entries);
 }
 
 export async function savePickingSlocsAndRecalcTx(

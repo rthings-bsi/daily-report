@@ -1,0 +1,181 @@
+import type { KpiIndicatorRule, KpiMonthlyEntryInput } from './kpi';
+import { collectChangeBatchSyncEntries } from './kpi-change-batch-server';
+import { collectDowntimeSupplySyncEntries } from './kpi-downtime-supply-server';
+import { collectMaterialQualitySyncEntries } from './kpi-material-quality-server';
+import { collectPickStageSyncEntries } from './kpi-pick-stage-server';
+import {
+  saveKpiModuleLinkForOwnerTx,
+  saveKpiSlowMovingPlanForOwnerTx,
+  type KpiModuleLinkKey,
+  type KpiStoredSlowMovingPlan,
+  type PrismaLike,
+  type SerializedKpiAssessment,
+} from './kpi-server';
+import { collectSetlSyncEntries } from './kpi-setl-server';
+import { collectSlowMovingSyncEntries } from './kpi-slow-moving-server';
+
+export interface CollectedKpiModulesResult {
+  entries: KpiMonthlyEntryInput[];
+  existingSmPlan: KpiStoredSlowMovingPlan | null;
+  hasSmPlan: boolean;
+  notesMeta: Array<{
+    skipped: boolean;
+    label: string;
+    indicatorCode: string;
+    hasData: boolean;
+    isSlowMoving?: boolean;
+  }>;
+}
+
+/**
+ * Mengumpulkan entri bulanan dari seluruh modul KPI pendukung secara paralel
+ * tanpa menahan transaksi database.
+ */
+export async function collectAllKpiModulesData(
+  client: PrismaLike,
+  params: {
+    owner: string;
+    year: number;
+    gudangId: number;
+    indicators: KpiIndicatorRule[];
+  }
+): Promise<CollectedKpiModulesResult> {
+  const { owner, year, gudangId, indicators } = params;
+
+  const [sm, setl, ds, cb, ps, mq] = await Promise.all([
+    collectSlowMovingSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    collectSetlSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    collectDowntimeSupplySyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    collectChangeBatchSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    collectPickStageSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    collectMaterialQualitySyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+  ]);
+
+  const entries: KpiMonthlyEntryInput[] = [
+    ...sm.entries,
+    ...setl.entries,
+    ...ds.entries,
+    ...cb.entries,
+    ...ps.entries,
+    ...mq.entries,
+  ];
+
+  const notesMeta = [
+    {
+      skipped: sm.skipped,
+      label: 'Slow Moving',
+      indicatorCode: sm.entries[0]?.indicatorCode ?? 'pemanfaatan_sm',
+      hasData: sm.hasPlan,
+      isSlowMoving: true,
+    },
+    {
+      skipped: setl.skipped,
+      label: 'SETL Timeliness',
+      indicatorCode: setl.entries[0]?.indicatorCode ?? 'setl_timeliness',
+      hasData: setl.totalCount > 0,
+    },
+    {
+      skipped: ds.skipped,
+      label: 'Downtime Supply (WIP)',
+      indicatorCode: ds.entries[0]?.indicatorCode ?? 'wip_supply',
+      hasData: ds.totalCount > 0,
+    },
+    {
+      skipped: cb.skipped,
+      label: 'Change Batch',
+      indicatorCode: cb.entries[0]?.indicatorCode ?? 'change_batch',
+      hasData: cb.totalCount > 0,
+    },
+    {
+      skipped: ps.skipped,
+      label: 'Pick & Stage',
+      indicatorCode: ps.entries[0]?.indicatorCode ?? 'pick_stage',
+      hasData: ps.totalCount > 0,
+    },
+    {
+      skipped: mq.skipped,
+      label: 'Material Quality',
+      indicatorCode: mq.ruleCode,
+      hasData: mq.totalCount > 0,
+    },
+  ];
+
+  return {
+    entries,
+    existingSmPlan: sm.planRow,
+    hasSmPlan: sm.hasPlan,
+    notesMeta,
+  };
+}
+
+/** Membuat ringkasan status sinkronisasi per modul dari hasil akhir scorecard. */
+export function formatKpiPullNotes(
+  collected: CollectedKpiModulesResult,
+  assessment: SerializedKpiAssessment,
+  year: number
+): string[] {
+  const notes: string[] = [];
+  for (const item of collected.notesMeta) {
+    if (item.skipped) continue;
+    if (item.isSlowMoving) {
+      const count = assessment.entries.filter((e) => e.indicatorCode === item.indicatorCode).length;
+      notes.push(
+        item.hasData
+          ? `${item.label}: ${count} bln tersinkron`
+          : `${item.label}: perlu isi Rencana (Plan) di tab Slow Moving untuk hitung Ach%`
+      );
+      continue;
+    }
+    const count = assessment.entries.filter((e) => e.indicatorCode === item.indicatorCode).length;
+    notes.push(
+      item.hasData
+        ? `${item.label}: ${count} bln tersinkron`
+        : `${item.label}: belum ada data terupload di ${year}`
+    );
+  }
+  return notes;
+}
+
+const MODULE_MODEL_LINKS: Array<{ modelProp: string; moduleKey: KpiModuleLinkKey }> = [
+  { modelProp: 'kpiSetlRecord', moduleKey: 'setl_timeliness' },
+  { modelProp: 'kpiDowntimeSupplyRecord', moduleKey: 'wip_supply' },
+  { modelProp: 'kpiChangeBatchRecord', moduleKey: 'change_batch' },
+  { modelProp: 'kpiPickStageRecord', moduleKey: 'pick_stage' },
+  { modelProp: 'kpiMaterialQualityRecord', moduleKey: 'material_quality' },
+];
+
+/** Menyimpan tautan scorecard ke seluruh modul KPI aktif di dalam transaksi. */
+export async function saveAllKpiModuleLinksTx(
+  tx: PrismaLike,
+  params: {
+    owner: string;
+    year: number;
+    gudangId: number;
+    assessmentId: string;
+    updatedBy: string;
+    existingSmPlan: KpiStoredSlowMovingPlan | null;
+  }
+): Promise<void> {
+  await saveKpiSlowMovingPlanForOwnerTx(tx, {
+    owner: params.owner,
+    year: params.year,
+    gudangId: params.gudangId,
+    baselinePrevYearDecKg: params.existingSmPlan?.baselinePrevYearDecKg ?? null,
+    monthlyPlanKgJson: params.existingSmPlan?.monthlyPlanKgJson ?? '{}',
+    linkedAssessmentId: params.assessmentId,
+    updatedBy: params.updatedBy,
+  });
+
+  for (const m of MODULE_MODEL_LINKS) {
+    const clientRecord = tx as unknown as Record<string, unknown>;
+    if (!(m.modelProp in clientRecord) || !clientRecord[m.modelProp]) continue;
+    await saveKpiModuleLinkForOwnerTx(tx, {
+      owner: params.owner,
+      moduleKey: m.moduleKey,
+      year: params.year,
+      gudangId: params.gudangId,
+      linkedAssessmentId: params.assessmentId,
+      updatedBy: params.updatedBy,
+    });
+  }
+}

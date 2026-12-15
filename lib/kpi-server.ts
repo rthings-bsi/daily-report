@@ -68,6 +68,11 @@ export interface SerializedKpiAssessment {
 
 export const KPI_OWNER_ALL = '__all__';
 
+export const KPI_TX_OPTIONS = {
+  timeout: 60000,
+  maxWait: 10000,
+} as const;
+
 export interface KpiAccessScope {
   isGlobal: boolean;
   allowedGudangs: number[] | null;
@@ -425,7 +430,7 @@ export interface KpiStoredModuleLink {
   updatedBy: string;
 }
 
-type PrismaLike = Prisma.TransactionClient | typeof prisma;
+export type PrismaLike = Prisma.TransactionClient | typeof prisma;
 
 function normalizeOwnerKey(owner: string): string {
   return owner.trim().toLowerCase();
@@ -954,24 +959,27 @@ export async function handleKpiModuleSyncRequest(
       body.owner
     );
 
-    const syncedAssessment = await prisma.$transaction(async (tx) => {
-      await saveKpiModuleLinkForOwnerTx(tx, {
-        owner,
-        moduleKey,
-        year: body.year,
-        gudangId,
-        linkedAssessmentId,
-        updatedBy: ctx.username,
-      });
+    const syncedAssessment = await prisma.$transaction(
+      async (tx) => {
+        await saveKpiModuleLinkForOwnerTx(tx, {
+          owner,
+          moduleKey,
+          year: body.year,
+          gudangId,
+          linkedAssessmentId,
+          updatedBy: ctx.username,
+        });
 
-      if (!linkedAssessmentId) return null;
-      return syncFn(tx, {
-        year: body.year,
-        gudangId,
-        assessmentId: linkedAssessmentId,
-        ownerUsername: owner,
-      });
-    });
+        if (!linkedAssessmentId) return null;
+        return syncFn(tx, {
+          year: body.year,
+          gudangId,
+          assessmentId: linkedAssessmentId,
+          ownerUsername: owner,
+        });
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json({ ok: true, syncedAssessment });
   } catch (err) {
@@ -1157,7 +1165,7 @@ function normTextKey(s: string): string {
 }
 
 export async function findMatchingAssessment(
-  tx: Prisma.TransactionClient,
+  tx: PrismaLike,
   absentNo: string,
   employeeName: string,
   periode: number,
@@ -1503,4 +1511,81 @@ export async function upsertKpiAssessmentTx(
     entriesWritten: computedEntries.length,
     wasUpdated: Boolean(existing),
   };
+}
+
+export async function applySyncedKpiEntriesTx(
+  tx: PrismaLike,
+  assessment: SerializedKpiAssessment,
+  newEntries: KpiMonthlyEntryInput[]
+): Promise<SerializedKpiAssessment> {
+  if (newEntries.length === 0) {
+    return assessment;
+  }
+
+  const inputMap = new Map<string, KpiMonthlyEntryInput>();
+  for (const e of assessment.entries) {
+    inputMap.set(`${e.indicatorCode}:${e.month}`, {
+      indicatorCode: e.indicatorCode,
+      month: e.month,
+      numerator: e.numerator,
+      denominator: e.denominator,
+      achievementPct: e.achievementPct,
+      notes: e.notes,
+    });
+  }
+  for (const ne of newEntries) {
+    inputMap.set(`${ne.indicatorCode}:${ne.month}`, ne);
+  }
+
+  const indMap = new Map(assessment.indicators.map((i) => [i.code, i]));
+  const computedEntries: KpiComputedEntry[] = [];
+  for (const inp of inputMap.values()) {
+    const ind = indMap.get(inp.indicatorCode);
+    if (!ind) continue;
+    const evaluated = evaluateKpiEntry(inp, ind);
+    if (evaluated.achievementPct !== null) {
+      computedEntries.push(evaluated);
+    }
+  }
+
+  const summary = computeAssessmentSummary(
+    assessment.indicators,
+    computedEntries,
+    assessment.gradeScale
+  );
+
+  await tx.kpiAssessment.update({
+    where: { id: assessment.id },
+    data: {
+      avgScore: summary.avgScore,
+      finalGrade: summary.finalGrade,
+      activeMonths: summary.activeMonths,
+      monthlySummaryJson: JSON.stringify(summary.monthlySummary),
+    },
+  });
+
+  await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: assessment.id } });
+  if (computedEntries.length > 0) {
+    await tx.kpiMonthlyEntry.createMany({
+      data: computedEntries.map((ce) => ({
+        assessmentId: assessment.id,
+        indicatorCode: ce.indicatorCode,
+        month: ce.month,
+        numerator: ce.numerator,
+        denominator: ce.denominator,
+        achievementPct: ce.achievementPct,
+        tier: ce.tier,
+        tierScore: ce.tierScore,
+        points: ce.points,
+        notes: ce.notes,
+      })),
+    });
+  }
+
+  const updated = await tx.kpiAssessment.findUniqueOrThrow({
+    where: { id: assessment.id },
+    include: { entries: { orderBy: [{ month: 'asc' }] } },
+  });
+
+  return serializeKpiAssessment(updated);
 }

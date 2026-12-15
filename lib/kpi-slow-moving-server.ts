@@ -1,77 +1,55 @@
 import type { Prisma } from '@prisma/client';
-import {
-  computeAssessmentSummary,
-  evaluateKpiEntry,
-  type KpiComputedEntry,
-  type KpiMonthlyEntryInput,
-} from './kpi';
+import { type KpiIndicatorRule, type KpiMonthlyEntryInput } from './kpi';
 import {
   computeSlowMovingMonthlyMetrics,
   getDefaultPemanfaatanSmRule,
   type SlowMovingMonthlyInput,
 } from './kpi-slow-moving';
 import {
+  applySyncedKpiEntriesTx,
   buildKpiModuleSyncScopeWhere,
   formatKpiModuleScopeLabel,
   getKpiSlowMovingPlanForOwner,
   serializeKpiAssessment,
+  type KpiStoredSlowMovingPlan,
+  type PrismaLike,
   type SerializedKpiAssessment,
 } from './kpi-server';
 
-export async function syncSlowMovingPlanToAssessmentTx(
-  tx: Prisma.TransactionClient,
+export async function collectSlowMovingSyncEntries(
+  client: PrismaLike,
   params: {
     year: number;
     gudangId: number;
     gudangIds?: number[];
-    assessmentId: string;
-    ownerUsername?: string;
+    ownerUsername: string;
+    indicators: KpiIndicatorRule[];
+    existingPlan?: KpiStoredSlowMovingPlan | null;
   }
-): Promise<SerializedKpiAssessment | null> {
-  const assessmentRow = await tx.kpiAssessment.findUnique({
-    where: { id: params.assessmentId },
-    include: { entries: true },
-  });
-  if (!assessmentRow) return null;
+): Promise<{
+  entries: KpiMonthlyEntryInput[];
+  planRow: KpiStoredSlowMovingPlan | null;
+  skipped: boolean;
+  hasPlan: boolean;
+}> {
+  const rule = getDefaultPemanfaatanSmRule(params.indicators);
+  if (!params.indicators.some((i) => i.code === rule.code)) {
+    return { entries: [], planRow: null, skipped: true, hasPlan: false };
+  }
 
-  const assessment = serializeKpiAssessment(assessmentRow);
-  const rule = getDefaultPemanfaatanSmRule(assessment.indicators);
-  const hasRuleInAssessment = assessment.indicators.some((i) => i.code === rule.code);
-  if (!hasRuleInAssessment) return null;
+  const planRow =
+    params.existingPlan !== undefined
+      ? params.existingPlan
+      : await getKpiSlowMovingPlanForOwner(client, {
+          owner: params.ownerUsername,
+          year: params.year,
+          gudangId: params.gudangId,
+        });
+  if (!planRow) {
+    return { entries: [], planRow: null, skipped: false, hasPlan: false };
+  }
 
-  const owner = params.ownerUsername || assessmentRow.createdBy || 'admin';
-  const planRow = await getKpiSlowMovingPlanForOwner(tx, {
-    owner,
-    year: params.year,
-    gudangId: params.gudangId,
-  });
-  if (!planRow) return null;
-
-  const scopeWhere = buildKpiModuleSyncScopeWhere(
-    params.year,
-    params.gudangId,
-    params.gudangIds,
-    owner
-  );
-  const prevDecWhere = {
-    ...buildKpiModuleSyncScopeWhere(params.year - 1, params.gudangId, params.gudangIds, owner),
-    month: 12,
-  };
-
-  const [monthGroups, prevDecAgg] = await Promise.all([
-    tx.kpiSlowMovingRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-      _sum: { stokBom: true, stockEomKg: true },
-    }),
-    tx.kpiSlowMovingRecord.aggregate({
-      where: prevDecWhere,
-      _count: { id: true },
-      _sum: { stockEomKg: true },
-    }),
-  ]);
-
+  const hasPlan = planRow.monthlyPlanKgJson !== '{}';
   let monthlyPlanKg: Record<number, number> = {};
   try {
     const parsed = JSON.parse(planRow.monthlyPlanKgJson) as Record<string, number>;
@@ -84,6 +62,40 @@ export async function syncSlowMovingPlanToAssessmentTx(
   } catch {
     monthlyPlanKg = {};
   }
+
+  if (Object.keys(monthlyPlanKg).length === 0) {
+    return { entries: [], planRow, skipped: false, hasPlan };
+  }
+
+  const scopeWhere = buildKpiModuleSyncScopeWhere(
+    params.year,
+    params.gudangId,
+    params.gudangIds,
+    params.ownerUsername
+  );
+  const prevDecWhere = {
+    ...buildKpiModuleSyncScopeWhere(
+      params.year - 1,
+      params.gudangId,
+      params.gudangIds,
+      params.ownerUsername
+    ),
+    month: 12,
+  };
+
+  const [monthGroups, prevDecAgg] = await Promise.all([
+    client.kpiSlowMovingRecord.groupBy({
+      by: ['month'],
+      where: scopeWhere,
+      _count: { id: true },
+      _sum: { stokBom: true, stockEomKg: true },
+    }),
+    client.kpiSlowMovingRecord.aggregate({
+      where: prevDecWhere,
+      _count: { id: true },
+      _sum: { stockEomKg: true },
+    }),
+  ]);
 
   const prevYearDecEomKg =
     (prevDecAgg._count.id ?? 0) > 0 ? (prevDecAgg._sum.stockEomKg ?? 0) : null;
@@ -104,81 +116,50 @@ export async function syncSlowMovingPlanToAssessmentTx(
     indicatorRule: rule,
   });
 
-  // Merge existing entries (preserving other KPI indicators)
-  const inputMap = new Map<string, KpiMonthlyEntryInput>();
-  for (const e of assessment.entries) {
-    inputMap.set(`${e.indicatorCode}:${e.month}`, {
-      indicatorCode: e.indicatorCode,
-      month: e.month,
-      numerator: e.numerator,
-      denominator: e.denominator,
-      achievementPct: e.achievementPct,
-      notes: e.notes,
-    });
-  }
-
+  const scopeLabel = formatKpiModuleScopeLabel(params.gudangId, params.gudangIds);
+  const entries: KpiMonthlyEntryInput[] = [];
   for (const mRow of months) {
     if (mRow.achievementPct !== null && mRow.pengeluaranKg !== null && mRow.planKg !== null) {
-      inputMap.set(`${rule.code}:${mRow.month}`, {
+      entries.push({
         indicatorCode: rule.code,
         month: mRow.month,
         numerator: mRow.pengeluaranKg,
         denominator: mRow.planKg,
         achievementPct: mRow.achievementPct,
-        notes: `Auto dari Slow Moving (${formatKpiModuleScopeLabel(params.gudangId, params.gudangIds)})`,
+        notes: `Auto dari Slow Moving (${scopeLabel})`,
       });
     }
   }
 
-  const indMap = new Map(assessment.indicators.map((i) => [i.code, i]));
-  const computedEntries: KpiComputedEntry[] = [];
-  for (const inp of inputMap.values()) {
-    const ind = indMap.get(inp.indicatorCode);
-    if (!ind) continue;
-    const evaluated = evaluateKpiEntry(inp, ind);
-    if (evaluated.achievementPct !== null) {
-      computedEntries.push(evaluated);
-    }
+  return { entries, planRow, skipped: false, hasPlan };
+}
+
+export async function syncSlowMovingPlanToAssessmentTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    year: number;
+    gudangId: number;
+    gudangIds?: number[];
+    assessmentId: string;
+    ownerUsername?: string;
   }
-
-  const summary = computeAssessmentSummary(
-    assessment.indicators,
-    computedEntries,
-    assessment.gradeScale
-  );
-
-  await tx.kpiAssessment.update({
-    where: { id: assessment.id },
-    data: {
-      avgScore: summary.avgScore,
-      finalGrade: summary.finalGrade,
-      activeMonths: summary.activeMonths,
-      monthlySummaryJson: JSON.stringify(summary.monthlySummary),
-    },
+): Promise<SerializedKpiAssessment | null> {
+  const assessmentRow = await tx.kpiAssessment.findUnique({
+    where: { id: params.assessmentId },
+    include: { entries: true },
   });
+  if (!assessmentRow) return null;
 
-  await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: assessment.id } });
-  if (computedEntries.length > 0) {
-    await tx.kpiMonthlyEntry.createMany({
-      data: computedEntries.map((ce) => ({
-        assessmentId: assessment.id,
-        indicatorCode: ce.indicatorCode,
-        month: ce.month,
-        numerator: ce.numerator,
-        denominator: ce.denominator,
-        achievementPct: ce.achievementPct,
-        tier: ce.tier,
-        tierScore: ce.tierScore,
-        points: ce.points,
-        notes: ce.notes,
-      })),
-    });
-  }
-
-  const updated = await tx.kpiAssessment.findUniqueOrThrow({
-    where: { id: assessment.id },
-    include: { entries: { orderBy: [{ month: 'asc' }] } },
+  const assessment = serializeKpiAssessment(assessmentRow);
+  const owner = params.ownerUsername || assessmentRow.createdBy || 'admin';
+  const collected = await collectSlowMovingSyncEntries(tx, {
+    year: params.year,
+    gudangId: params.gudangId,
+    gudangIds: params.gudangIds,
+    ownerUsername: owner,
+    indicators: assessment.indicators,
   });
+  if (collected.skipped || !collected.planRow) return null;
 
-  return serializeKpiAssessment(updated);
+  return applySyncedKpiEntriesTx(tx, assessment, collected.entries);
 }

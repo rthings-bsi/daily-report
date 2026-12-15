@@ -9,6 +9,7 @@ import {
   type KpiSignOffConfig,
 } from '@/lib/kpi';
 import {
+  KPI_TX_OPTIONS,
   assertKpiAssessmentAccess,
   serializeKpiAssessment,
   serializeKpiTemplate,
@@ -135,56 +136,59 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
 
     const summary = computeAssessmentSummary(indicators, computedEntries, gradeScale);
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.kpiAssessment.update({
-        where: { id },
-        data: {
-          templateId: nextTemplateId,
-          employeeName: body.employeeName?.trim() || existing.employeeName,
-          absentNo: body.absentNo !== undefined ? body.absentNo.trim() : existing.absentNo,
-          jabatan: body.jabatan?.trim() || existing.jabatan,
-          division: body.division?.trim() || existing.division,
-          department: body.department?.trim() || existing.department,
-          periode:
-            typeof body.periode === 'number' && Number.isFinite(body.periode)
-              ? body.periode
-              : existing.periode,
-          formNo: body.formNo?.trim() || existing.formNo,
-          revision: body.revision?.trim() || existing.revision,
-          indicatorsJson: JSON.stringify(indicators),
-          gradeScaleJson: JSON.stringify(gradeScale),
-          signOffJson: JSON.stringify(body.signOff ?? existing.signOff),
-          avgScore: summary.avgScore,
-          finalGrade: summary.finalGrade,
-          activeMonths: summary.activeMonths,
-          monthlySummaryJson: JSON.stringify(summary.monthlySummary),
-        },
-      });
-
-      await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: id } });
-
-      if (computedEntries.length > 0) {
-        await tx.kpiMonthlyEntry.createMany({
-          data: computedEntries.map((ce) => ({
-            assessmentId: id,
-            indicatorCode: ce.indicatorCode,
-            month: ce.month,
-            numerator: ce.numerator,
-            denominator: ce.denominator,
-            achievementPct: ce.achievementPct,
-            tier: ce.tier,
-            tierScore: ce.tierScore,
-            points: ce.points,
-            notes: ce.notes,
-          })),
+    const updated = await prisma.$transaction(
+      async (tx) => {
+        await tx.kpiAssessment.update({
+          where: { id },
+          data: {
+            templateId: nextTemplateId,
+            employeeName: body.employeeName?.trim() || existing.employeeName,
+            absentNo: body.absentNo !== undefined ? body.absentNo.trim() : existing.absentNo,
+            jabatan: body.jabatan?.trim() || existing.jabatan,
+            division: body.division?.trim() || existing.division,
+            department: body.department?.trim() || existing.department,
+            periode:
+              typeof body.periode === 'number' && Number.isFinite(body.periode)
+                ? body.periode
+                : existing.periode,
+            formNo: body.formNo?.trim() || existing.formNo,
+            revision: body.revision?.trim() || existing.revision,
+            indicatorsJson: JSON.stringify(indicators),
+            gradeScaleJson: JSON.stringify(gradeScale),
+            signOffJson: JSON.stringify(body.signOff ?? existing.signOff),
+            avgScore: summary.avgScore,
+            finalGrade: summary.finalGrade,
+            activeMonths: summary.activeMonths,
+            monthlySummaryJson: JSON.stringify(summary.monthlySummary),
+          },
         });
-      }
 
-      return tx.kpiAssessment.findUniqueOrThrow({
-        where: { id },
-        include: { entries: { orderBy: [{ month: 'asc' }] } },
-      });
-    });
+        await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: id } });
+
+        if (computedEntries.length > 0) {
+          await tx.kpiMonthlyEntry.createMany({
+            data: computedEntries.map((ce) => ({
+              assessmentId: id,
+              indicatorCode: ce.indicatorCode,
+              month: ce.month,
+              numerator: ce.numerator,
+              denominator: ce.denominator,
+              achievementPct: ce.achievementPct,
+              tier: ce.tier,
+              tierScore: ce.tierScore,
+              points: ce.points,
+              notes: ce.notes,
+            })),
+          });
+        }
+
+        return tx.kpiAssessment.findUniqueOrThrow({
+          where: { id },
+          include: { entries: { orderBy: [{ month: 'asc' }] } },
+        });
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json(serializeKpiAssessment(updated));
   } catch (err) {

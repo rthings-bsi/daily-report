@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
 import {
+  KPI_TX_OPTIONS,
   resolveKpiModuleSyncTarget,
   saveKpiSlowMovingPlanForOwnerTx,
 } from '@/lib/kpi-server';
@@ -59,29 +60,32 @@ export async function POST(req: NextRequest) {
         ? body.baselinePrevYearDecKg
         : null;
 
-    const result = await prisma.$transaction(async (tx) => {
-      await saveKpiSlowMovingPlanForOwnerTx(tx, {
-        owner,
-        year: body.year,
-        gudangId,
-        baselinePrevYearDecKg: baseline,
-        monthlyPlanKgJson: JSON.stringify(cleanPlan),
-        linkedAssessmentId,
-        updatedBy: ctx.username,
-      });
-
-      let syncedAssessment = null;
-      if (body.syncToAssessment && linkedAssessmentId) {
-        syncedAssessment = await syncSlowMovingPlanToAssessmentTx(tx, {
+    const result = await prisma.$transaction(
+      async (tx) => {
+        await saveKpiSlowMovingPlanForOwnerTx(tx, {
+          owner,
           year: body.year,
           gudangId,
-          assessmentId: linkedAssessmentId,
-          ownerUsername: owner,
+          baselinePrevYearDecKg: baseline,
+          monthlyPlanKgJson: JSON.stringify(cleanPlan),
+          linkedAssessmentId,
+          updatedBy: ctx.username,
         });
-      }
 
-      return { syncedAssessment };
-    });
+        let syncedAssessment = null;
+        if (body.syncToAssessment && linkedAssessmentId) {
+          syncedAssessment = await syncSlowMovingPlanToAssessmentTx(tx, {
+            year: body.year,
+            gudangId,
+            assessmentId: linkedAssessmentId,
+            ownerUsername: owner,
+          });
+        }
+
+        return { syncedAssessment };
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json({
       ok: true,

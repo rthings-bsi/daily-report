@@ -11,6 +11,7 @@ import {
 } from '@/lib/kpi';
 import { parseKpiWorkbook } from '@/lib/kpi-excel';
 import {
+  KPI_TX_OPTIONS,
   ensureDefaultKpiTemplate,
   findMatchingAssessment,
   resolveKpiAccessScope,
@@ -59,43 +60,46 @@ export async function POST(req: NextRequest) {
         const tpl = serializeKpiTemplate(tplRow);
         const sample = getSampleMulyonoPayload();
 
-        const result = await prisma.$transaction(async (tx) => {
-          const saved = await upsertKpiAssessmentTx(tx, {
-            templateId: tpl.id,
-            employeeName: sample.employeeName,
-            absentNo: sample.absentNo,
-            periode: sample.periode,
-            division: sample.division,
-            department: sample.department,
-            jabatan: sample.jabatan,
-            gudangId: targetGudangId,
-            formNo: sample.formNo,
-            revision: sample.revision,
-            sourceType: 'spindo_form',
-            sourceFileName: 'Contoh_KPI_MULYONO_2026.xlsx',
-            indicators: tpl.indicators,
-            gradeScale: tpl.gradeScale,
-            signOff: sample.signOff,
-            entries: sample.entries,
-            mode: body.mode ?? 'replace',
-            createdBy: ctx.username,
-            restrictCreatedBy,
-          });
-
-          await tx.kpiUploadLog.create({
-            data: {
-              fileName: 'Contoh_KPI_MULYONO_2026.xlsx',
-              uploadFormat: 'spindo_form',
+        const result = await prisma.$transaction(
+          async (tx) => {
+            const saved = await upsertKpiAssessmentTx(tx, {
+              templateId: tpl.id,
+              employeeName: sample.employeeName,
+              absentNo: sample.absentNo,
               periode: sample.periode,
-              recordsAffected: 1,
-              entriesAffected: saved.entriesWritten,
-              uploadedBy: ctx.username,
-              summaryNote: 'Memuat data contoh KPI Warehouse Dept 2026 (MULYONO - KA 017)',
-            },
-          });
+              division: sample.division,
+              department: sample.department,
+              jabatan: sample.jabatan,
+              gudangId: targetGudangId,
+              formNo: sample.formNo,
+              revision: sample.revision,
+              sourceType: 'spindo_form',
+              sourceFileName: 'Contoh_KPI_MULYONO_2026.xlsx',
+              indicators: tpl.indicators,
+              gradeScale: tpl.gradeScale,
+              signOff: sample.signOff,
+              entries: sample.entries,
+              mode: body.mode ?? 'replace',
+              createdBy: ctx.username,
+              restrictCreatedBy,
+            });
 
-          return saved;
-        });
+            await tx.kpiUploadLog.create({
+              data: {
+                fileName: 'Contoh_KPI_MULYONO_2026.xlsx',
+                uploadFormat: 'spindo_form',
+                periode: sample.periode,
+                recordsAffected: 1,
+                entriesAffected: saved.entriesWritten,
+                uploadedBy: ctx.username,
+                summaryNote: 'Memuat data contoh KPI Warehouse Dept 2026 (MULYONO - KA 017)',
+              },
+            });
+
+            return saved;
+          },
+          KPI_TX_OPTIONS
+        );
 
         return NextResponse.json({
           ok: true,
@@ -172,14 +176,13 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Preview mode: evaluate without persisting
+    // Preview mode: evaluate without persisting or holding a transaction
     if (previewOnly) {
-      const previews = await prisma.$transaction(async (tx) => {
-        const list = [];
-        for (const emp of parsed.employees) {
+      const previews = await Promise.all(
+        parsed.employees.map(async (emp) => {
           const restrictCreatedBy = ctx.username;
           const existing = await findMatchingAssessment(
-            tx,
+            prisma,
             emp.absentNo,
             emp.employeeName,
             emp.periode,
@@ -196,7 +199,7 @@ export async function POST(req: NextRequest) {
             if (ce.achievementPct !== null) evaluated.push(ce);
           }
           const summary = computeAssessmentSummary(emp.indicators, evaluated, emp.gradeScale);
-          list.push({
+          return {
             employeeName: emp.employeeName,
             absentNo: emp.absentNo,
             periode: emp.periode,
@@ -214,10 +217,9 @@ export async function POST(req: NextRequest) {
             activeMonths: summary.activeMonths,
             monthlySummary: summary.monthlySummary,
             warnings: emp.warnings,
-          });
-        }
-        return list;
-      });
+          };
+        })
+      );
 
       return NextResponse.json({
         preview: true,
@@ -229,54 +231,57 @@ export async function POST(req: NextRequest) {
     }
 
     // Commit mode: calculate and persist
-    const savedList = await prisma.$transaction(async (tx) => {
-      const results = [];
-      let totalEntries = 0;
+    const savedList = await prisma.$transaction(
+      async (tx) => {
+        const results = [];
+        let totalEntries = 0;
 
-      for (const emp of parsed.employees) {
-        const restrictCreatedBy = ctx.username;
-        const res = await upsertKpiAssessmentTx(tx, {
-          templateId: tpl.id,
-          employeeName: emp.employeeName,
-          absentNo: emp.absentNo,
-          periode: emp.periode,
-          division: emp.division,
-          department: emp.department,
-          jabatan: emp.jabatan,
-          gudangId: emp.gudangId ?? null,
-          formNo: emp.formNo,
-          revision: emp.revision,
-          sourceType: parsed.format,
-          sourceFileName: file.name,
-          indicators: emp.indicators,
-          gradeScale: emp.gradeScale,
-          signOff: emp.signOff,
-          entries: emp.entries,
-          mode,
-          createdBy: ctx.username,
-          restrictCreatedBy,
+        for (const emp of parsed.employees) {
+          const restrictCreatedBy = ctx.username;
+          const res = await upsertKpiAssessmentTx(tx, {
+            templateId: tpl.id,
+            employeeName: emp.employeeName,
+            absentNo: emp.absentNo,
+            periode: emp.periode,
+            division: emp.division,
+            department: emp.department,
+            jabatan: emp.jabatan,
+            gudangId: emp.gudangId ?? null,
+            formNo: emp.formNo,
+            revision: emp.revision,
+            sourceType: parsed.format,
+            sourceFileName: file.name,
+            indicators: emp.indicators,
+            gradeScale: emp.gradeScale,
+            signOff: emp.signOff,
+            entries: emp.entries,
+            mode,
+            createdBy: ctx.username,
+            restrictCreatedBy,
+          });
+          results.push(res.assessment);
+          totalEntries += res.entriesWritten;
+        }
+
+        const periods = Array.from(new Set(parsed.employees.map((e) => e.periode)));
+        await tx.kpiUploadLog.create({
+          data: {
+            fileName: file.name,
+            uploadFormat: parsed.format,
+            periode: periods.length === 1 ? periods[0] : null,
+            recordsAffected: results.length,
+            entriesAffected: totalEntries,
+            uploadedBy: ctx.username,
+            summaryNote: `Mode ${mode === 'merge' ? 'Gabung Bulan' : 'Timpa Periode'} — ${results
+              .map((a) => `${a.employeeName} (${a.finalGrade}/${a.avgScore})`)
+              .join(', ')}`.slice(0, 500),
+          },
         });
-        results.push(res.assessment);
-        totalEntries += res.entriesWritten;
-      }
 
-      const periods = Array.from(new Set(parsed.employees.map((e) => e.periode)));
-      await tx.kpiUploadLog.create({
-        data: {
-          fileName: file.name,
-          uploadFormat: parsed.format,
-          periode: periods.length === 1 ? periods[0] : null,
-          recordsAffected: results.length,
-          entriesAffected: totalEntries,
-          uploadedBy: ctx.username,
-          summaryNote: `Mode ${mode === 'merge' ? 'Gabung Bulan' : 'Timpa Periode'} — ${results
-            .map((a) => `${a.employeeName} (${a.finalGrade}/${a.avgScore})`)
-            .join(', ')}`.slice(0, 500),
-        },
-      });
-
-      return { results, totalEntries };
-    });
+        return { results, totalEntries };
+      },
+      KPI_TX_OPTIONS
+    );
 
     return NextResponse.json({
       ok: true,

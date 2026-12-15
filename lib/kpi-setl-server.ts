@@ -1,21 +1,99 @@
 import type { Prisma } from '@prisma/client';
-import {
-  computeAssessmentSummary,
-  evaluateKpiEntry,
-  type KpiComputedEntry,
-  type KpiMonthlyEntryInput,
-} from './kpi';
+import { type KpiIndicatorRule, type KpiMonthlyEntryInput } from './kpi';
 import {
   computeSetlMonthlyMetrics,
   getDefaultSetlRule,
   type SetlMonthlyInput,
 } from './kpi-setl';
 import {
+  applySyncedKpiEntriesTx,
   buildKpiModuleSyncScopeWhere,
   formatKpiModuleScopeLabel,
   serializeKpiAssessment,
+  type PrismaLike,
   type SerializedKpiAssessment,
 } from './kpi-server';
+
+export async function collectSetlSyncEntries(
+  client: PrismaLike,
+  params: {
+    year: number;
+    gudangId: number;
+    gudangIds?: number[];
+    ownerUsername?: string;
+    indicators: KpiIndicatorRule[];
+  }
+): Promise<{ entries: KpiMonthlyEntryInput[]; totalCount: number; skipped: boolean }> {
+  if (!('kpiSetlRecord' in client) || !client.kpiSetlRecord) {
+    return { entries: [], totalCount: 0, skipped: true };
+  }
+
+  const rule = getDefaultSetlRule(params.indicators);
+  if (!params.indicators.some((i) => i.code === rule.code)) {
+    return { entries: [], totalCount: 0, skipped: true };
+  }
+
+  const scopeWhere = buildKpiModuleSyncScopeWhere(
+    params.year,
+    params.gudangId,
+    params.gudangIds,
+    params.ownerUsername
+  );
+
+  const [allMonthGroups, validMonthGroups] = await Promise.all([
+    client.kpiSetlRecord.groupBy({
+      by: ['month'],
+      where: scopeWhere,
+      _count: { id: true },
+    }),
+    client.kpiSetlRecord.groupBy({
+      by: ['month'],
+      where: { ...scopeWhere, isValid: true },
+      _count: { id: true },
+    }),
+  ]);
+
+  const validByMonth = new Map<number, number>();
+  for (const vg of validMonthGroups) {
+    validByMonth.set(vg.month, vg._count.id);
+  }
+
+  let totalRecords = 0;
+  const monthlyInputs: SetlMonthlyInput[] = allMonthGroups.map((mg) => {
+    const totalCount = mg._count.id;
+    totalRecords += totalCount;
+    const validCount = validByMonth.get(mg.month) ?? 0;
+    return {
+      month: mg.month,
+      hasData: true,
+      totalCount,
+      validCount,
+      invalidCount: Math.max(0, totalCount - validCount),
+    };
+  });
+
+  const { months } = computeSetlMonthlyMetrics({
+    monthlyTotals: monthlyInputs,
+    indicatorRule: rule,
+  });
+
+  const scopeLabel = formatKpiModuleScopeLabel(params.gudangId, params.gudangIds);
+  const entries: KpiMonthlyEntryInput[] = [];
+  for (const mRow of months) {
+    if (mRow.hasData && mRow.achievementPct !== null) {
+      entries.push({
+        indicatorCode: rule.code,
+        month: mRow.month,
+        numerator: mRow.validCount,
+        denominator: mRow.totalCount,
+        achievementPct: mRow.achievementPct,
+        notes: `Auto dari SETL (${mRow.validCount}/${mRow.totalCount} · ${scopeLabel})`,
+      });
+    }
+  }
+
+  return { entries, totalCount: totalRecords, skipped: false };
+}
 
 export async function syncSetlToAssessmentTx(
   tx: Prisma.TransactionClient,
@@ -34,132 +112,14 @@ export async function syncSetlToAssessmentTx(
   if (!assessmentRow) return null;
 
   const assessment = serializeKpiAssessment(assessmentRow);
-  const rule = getDefaultSetlRule(assessment.indicators);
-  if (!assessment.indicators.some((i) => i.code === rule.code)) {
-    return null;
-  }
-
-  const owner = params.ownerUsername || assessmentRow.createdBy || undefined;
-  const scopeWhere = buildKpiModuleSyncScopeWhere(
-    params.year,
-    params.gudangId,
-    params.gudangIds,
-    owner
-  );
-
-  const [allMonthGroups, validMonthGroups] = await Promise.all([
-    tx.kpiSetlRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-    }),
-    tx.kpiSetlRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, isValid: true },
-      _count: { id: true },
-    }),
-  ]);
-
-  const validByMonth = new Map<number, number>();
-  for (const vg of validMonthGroups) {
-    validByMonth.set(vg.month, vg._count.id);
-  }
-
-  const monthlyInputs: SetlMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    const validCount = validByMonth.get(mg.month) ?? 0;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount,
-      validCount,
-      invalidCount: Math.max(0, totalCount - validCount),
-    };
+  const collected = await collectSetlSyncEntries(tx, {
+    year: params.year,
+    gudangId: params.gudangId,
+    gudangIds: params.gudangIds,
+    ownerUsername: params.ownerUsername || assessmentRow.createdBy || undefined,
+    indicators: assessment.indicators,
   });
+  if (collected.skipped) return null;
 
-  const { months } = computeSetlMonthlyMetrics({
-    monthlyTotals: monthlyInputs,
-    indicatorRule: rule,
-  });
-
-  // Merge with existing entries of other indicators
-  const inputMap = new Map<string, KpiMonthlyEntryInput>();
-  for (const e of assessment.entries) {
-    inputMap.set(`${e.indicatorCode}:${e.month}`, {
-      indicatorCode: e.indicatorCode,
-      month: e.month,
-      numerator: e.numerator,
-      denominator: e.denominator,
-      achievementPct: e.achievementPct,
-      notes: e.notes,
-    });
-  }
-
-  for (const mRow of months) {
-    if (mRow.hasData && mRow.achievementPct !== null) {
-      inputMap.set(`${rule.code}:${mRow.month}`, {
-        indicatorCode: rule.code,
-        month: mRow.month,
-        numerator: mRow.validCount,
-        denominator: mRow.totalCount,
-        achievementPct: mRow.achievementPct,
-        notes: `Auto dari SETL (${mRow.validCount}/${mRow.totalCount} · ${formatKpiModuleScopeLabel(
-          params.gudangId,
-          params.gudangIds
-        )})`,
-      });
-    }
-  }
-
-  const indMap = new Map(assessment.indicators.map((i) => [i.code, i]));
-  const computedEntries: KpiComputedEntry[] = [];
-  for (const inp of inputMap.values()) {
-    const ind = indMap.get(inp.indicatorCode);
-    if (!ind) continue;
-    const evaluated = evaluateKpiEntry(inp, ind);
-    if (evaluated.achievementPct !== null) {
-      computedEntries.push(evaluated);
-    }
-  }
-
-  const summary = computeAssessmentSummary(
-    assessment.indicators,
-    computedEntries,
-    assessment.gradeScale
-  );
-
-  await tx.kpiAssessment.update({
-    where: { id: assessment.id },
-    data: {
-      avgScore: summary.avgScore,
-      finalGrade: summary.finalGrade,
-      activeMonths: summary.activeMonths,
-      monthlySummaryJson: JSON.stringify(summary.monthlySummary),
-    },
-  });
-
-  await tx.kpiMonthlyEntry.deleteMany({ where: { assessmentId: assessment.id } });
-  if (computedEntries.length > 0) {
-    await tx.kpiMonthlyEntry.createMany({
-      data: computedEntries.map((ce) => ({
-        assessmentId: assessment.id,
-        indicatorCode: ce.indicatorCode,
-        month: ce.month,
-        numerator: ce.numerator,
-        denominator: ce.denominator,
-        achievementPct: ce.achievementPct,
-        tier: ce.tier,
-        tierScore: ce.tierScore,
-        points: ce.points,
-        notes: ce.notes,
-      })),
-    });
-  }
-
-  const updated = await tx.kpiAssessment.findUniqueOrThrow({
-    where: { id: assessment.id },
-    include: { entries: { orderBy: [{ month: 'asc' }] } },
-  });
-
-  return serializeKpiAssessment(updated);
+  return applySyncedKpiEntriesTx(tx, assessment, collected.entries);
 }
