@@ -161,6 +161,16 @@ export async function parseApiJson<T = { error?: string }>(res: Response): Promi
     if (res.redirected || res.url.includes('/login')) {
       throw new Error('Sesi login berakhir. Silakan muat ulang halaman (F5) lalu login kembali.');
     }
+    if (res.status === 413) {
+      throw new Error(
+        'Ukuran file melebihi batas upload server (4 MB). Coba pecah file per minggu atau gunakan mode ringkas.'
+      );
+    }
+    if (res.status === 504) {
+      throw new Error(
+        'Waktu proses server habis saat membaca file. Coba ulangi atau pecah file menjadi beberapa bagian.'
+      );
+    }
     throw new Error(
       process.env.NODE_ENV === 'production'
         ? 'Terjadi gangguan pada server. Silakan muat ulang halaman (F5) dan coba lagi.'

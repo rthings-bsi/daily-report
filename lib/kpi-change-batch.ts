@@ -441,8 +441,9 @@ function pairMb51Group(
   return paired;
 }
 
-export function parseChangeBatchWorkbook(buffer: Buffer): ChangeBatchParseResult {
-  const wb = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+export function parseChangeBatchWorkbook(buffer: Buffer | Uint8Array): ChangeBatchParseResult {
+  const isNodeBuffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer);
+  const wb = XLSX.read(buffer, { type: isNodeBuffer ? 'buffer' : 'array', cellDates: false });
   const rows: ChangeBatchParsedRow[] = [];
   const warnings: string[] = [];
   let ignoredOtherMvtRows = 0;

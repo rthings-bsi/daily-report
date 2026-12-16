@@ -107,10 +107,14 @@ const {
                 where: { roleId: role },
                 select: { permissions: true, scope: true, gudangIds: true },
               });
-              const permissions: string[] = roleRec ? JSON.parse(roleRec.permissions) : [];
+              const rawPerms: unknown = roleRec ? JSON.parse(roleRec.permissions) : [];
+              const permissions: string[] = Array.isArray(rawPerms)
+                ? rawPerms.filter((p): p is string => typeof p === 'string')
+                : [];
               const roleScope: RoleScope = (roleRec?.scope as RoleScope) ?? 'gudang';
-              const mergerGudangIds: number[] = roleRec?.gudangIds
-                ? JSON.parse(roleRec.gudangIds)
+              const rawGudangs: unknown = roleRec?.gudangIds ? JSON.parse(roleRec.gudangIds) : [];
+              const mergerGudangIds: number[] = Array.isArray(rawGudangs)
+                ? rawGudangs.map(Number).filter((n) => Number.isInteger(n))
                 : [];
               session.user.permissions = permissions;
               session.user.roleScope = roleScope;

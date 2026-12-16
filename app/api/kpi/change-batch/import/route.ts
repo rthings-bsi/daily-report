@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
-import { parseChangeBatchWorkbook, summarizeChangeBatchRows } from '@/lib/kpi-change-batch';
+import { gudangFromSloc } from '@/lib/gudang';
+import { roundTo } from '@/lib/kpi';
+import {
+  classifyBatchChange,
+  parseChangeBatchWorkbook,
+  summarizeChangeBatchRows,
+  type ChangeBatchParsedRow,
+} from '@/lib/kpi-change-batch';
 import { syncChangeBatchToAssessmentTx } from '@/lib/kpi-change-batch-server';
 import {
   deleteKpiRecordsScopedTx,
@@ -9,10 +16,69 @@ import {
   scopeUploadedModuleRows,
   syncModuleAssessmentsAfterImportTx,
 } from '@/lib/kpi-server';
+import { readCompressedJsonBody } from '@/lib/upload-decompress-server';
 
 export const dynamic = 'force-dynamic';
 
 const SQLITE_CHUNK_SIZE = 75;
+
+interface ClientParsedChangeBatchPayload {
+  fileName?: unknown;
+  previewOnly?: unknown;
+  replaceMode?: unknown;
+  rows?: unknown;
+  ignoredOtherMvtRows?: unknown;
+  warnings?: unknown;
+}
+
+function sanitizeClientChangeBatchRows(rawRows: unknown[]): ChangeBatchParsedRow[] {
+  const clean: ChangeBatchParsedRow[] = [];
+  for (const item of rawRows) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const postDate = typeof r.postDate === 'string' ? r.postDate.trim() : '';
+    const year = Number(r.year);
+    const month = Number(r.month);
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(postDate) ||
+      !Number.isInteger(year) ||
+      year < 2020 ||
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12
+    ) {
+      continue;
+    }
+
+    const fromRaw = typeof r.fromBatch === 'string' ? r.fromBatch : '';
+    const toRaw = typeof r.toBatch === 'string' ? r.toBatch : '';
+    const sloc = (typeof r.sloc === 'string' ? r.sloc : '').trim().toUpperCase();
+    const cls = classifyBatchChange(fromRaw, toRaw);
+    const qtyPcsNum = Number(r.qtyPcs);
+    const qtyKgNum = Number(r.qtyKg);
+
+    clean.push({
+      year,
+      month,
+      postDate,
+      matDoc: typeof r.matDoc === 'string' ? r.matDoc.trim() : '',
+      material: typeof r.material === 'string' ? r.material.trim() : '',
+      sloc,
+      gudangId: gudangFromSloc(sloc),
+      unlPoint: typeof r.unlPoint === 'string' ? r.unlPoint.trim() : '',
+      fromBatch: cls.fromBatch,
+      toBatch: cls.toBatch,
+      qtyPcs: roundTo(Math.abs(Number.isFinite(qtyPcsNum) ? qtyPcsNum : 0), 3),
+      qtyKg: roundTo(Math.abs(Number.isFinite(qtyKgNum) ? qtyKgNum : 0), 3),
+      changeType: cls.changeType,
+      isChangeBatch: cls.isChangeBatch,
+      reasonText: typeof r.reasonText === 'string' ? r.reasonText.trim() : '',
+      userName: typeof r.userName === 'string' ? r.userName.trim() : '',
+      enteredAt: typeof r.enteredAt === 'string' ? r.enteredAt.trim() : '',
+    });
+  }
+  return clean;
+}
 
 export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
@@ -29,47 +95,76 @@ export async function POST(req: NextRequest) {
 
   try {
     const scope = resolveKpiAccessScope(ctx);
-    const formData = await req.formData();
-    const file = formData.get('file');
-    if (!(file instanceof File)) {
-      throw new ApiError(400, 'File Excel/CSV MB51 (MvT 309) wajib dilampirkan');
+    const contentType = (req.headers.get('content-type') ?? '').toLowerCase();
+
+    let fileName = 'MB51_Change_Batch.xlsx';
+    let previewOnly = false;
+    let replaceMode: 'by_date' | 'by_month' = 'by_date';
+    let parsedRows: ChangeBatchParsedRow[] = [];
+    let ignoredOtherMvtRows = 0;
+    let parsedWarnings: string[] = [];
+    let precomputedFullSummary: ReturnType<typeof parseChangeBatchWorkbook> | null = null;
+
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await req.formData();
+      const file = formData.get('file');
+      if (!(file instanceof File)) {
+        throw new ApiError(400, 'File Excel/CSV MB51 (MvT 309) wajib dilampirkan');
+      }
+
+      fileName = file.name;
+      previewOnly = formData.get('previewOnly') === 'true';
+      replaceMode = formData.get('replaceMode') === 'by_month' ? 'by_month' : 'by_date';
+
+      const buffer = Buffer.from(await file.arrayBuffer());
+      const parsed = parseChangeBatchWorkbook(buffer);
+      precomputedFullSummary = parsed;
+      parsedRows = parsed.rows;
+      ignoredOtherMvtRows = parsed.ignoredOtherMvtRows;
+      parsedWarnings = parsed.warnings;
+    } else {
+      const payload = await readCompressedJsonBody<ClientParsedChangeBatchPayload>(req);
+      if (typeof payload.fileName === 'string' && payload.fileName.trim()) {
+        fileName = payload.fileName.trim();
+      }
+      previewOnly = payload.previewOnly === true;
+      replaceMode = payload.replaceMode === 'by_month' ? 'by_month' : 'by_date';
+      ignoredOtherMvtRows = Math.max(0, Math.floor(Number(payload.ignoredOtherMvtRows) || 0));
+      parsedWarnings = Array.isArray(payload.warnings)
+        ? payload.warnings.filter((w): w is string => typeof w === 'string').slice(0, 25)
+        : [];
+      parsedRows = Array.isArray(payload.rows) ? sanitizeClientChangeBatchRows(payload.rows) : [];
     }
 
-    const previewOnly = formData.get('previewOnly') === 'true';
-    const replaceMode = formData.get('replaceMode') === 'by_month' ? 'by_month' : 'by_date';
-
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const parsed = parseChangeBatchWorkbook(buffer);
-
-    if (parsed.totalPairs === 0) {
+    if (parsedRows.length === 0) {
       const ignoredNote =
-        parsed.ignoredOtherMvtRows > 0
-          ? ` (${parsed.ignoredOtherMvtRows} baris non-309 seperti MvT 311 diabaikan).`
+        ignoredOtherMvtRows > 0
+          ? ` (${ignoredOtherMvtRows} baris non-309 seperti MvT 311 diabaikan).`
           : '';
       throw new ApiError(
         400,
-        parsed.warnings[0] ||
+        parsedWarnings[0] ||
           `Tidak ditemukan pasangan transaksi Change Batch (MvT 309) yang valid di file Excel${ignoredNote}`
       );
     }
 
-    const scopedResult = scopeUploadedModuleRows(ctx, parsed.rows, 'Change Batch');
+    const scopedResult = scopeUploadedModuleRows(ctx, parsedRows, 'Change Batch');
     const scopedRows = scopedResult.rows;
     const summary =
-      scopedRows.length === parsed.rows.length
-        ? parsed
+      precomputedFullSummary && scopedRows.length === parsedRows.length
+        ? precomputedFullSummary
         : summarizeChangeBatchRows(scopedRows);
-    const warnings = [...scopedResult.warnings, ...parsed.warnings].slice(0, 25);
+    const warnings = [...scopedResult.warnings, ...parsedWarnings].slice(0, 25);
 
     if (previewOnly) {
       return NextResponse.json({
         preview: true,
-        fileName: file.name,
+        fileName,
         totalPairs: summary.totalPairs,
         changeBatchCount: summary.changeBatchCount,
         changeGradeCount: summary.changeGradeCount,
         sameCount: summary.sameCount,
-        ignoredOtherMvtRows: parsed.ignoredOtherMvtRows,
+        ignoredOtherMvtRows,
         datesCovered: summary.datesCovered,
         months: summary.months,
         sampleErrors: summary.sampleErrors,
@@ -121,7 +216,7 @@ export async function POST(req: NextRequest) {
               reasonText: r.reasonText,
               userName: r.userName,
               enteredAt: r.enteredAt,
-              sourceFileName: file.name,
+              sourceFileName: fileName,
               uploadedBy: ctx.username,
             })),
           });
@@ -130,7 +225,7 @@ export async function POST(req: NextRequest) {
         const yearsAffected = Array.from(new Set(scopedRows.map((r) => r.year)));
         await tx.kpiUploadLog.create({
           data: {
-            fileName: file.name,
+            fileName,
             uploadFormat: 'raw_change_batch',
             periode: yearsAffected.length === 1 ? yearsAffected[0] : null,
             recordsAffected: summary.months.length,
@@ -159,11 +254,11 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      fileName: file.name,
+      fileName,
       totalPairs: summary.totalPairs,
       changeBatchCount: summary.changeBatchCount,
       changeGradeCount: summary.changeGradeCount,
-      ignoredOtherMvtRows: parsed.ignoredOtherMvtRows,
+      ignoredOtherMvtRows,
       months: summary.months,
       syncedAssessments,
       warnings,
