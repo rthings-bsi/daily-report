@@ -237,11 +237,11 @@ export const MovementChart: React.FC<MovementChartProps> = ({
   }, [data]);
 
   const totals = React.useMemo(() => {
-    const totalMasuk = fullDailyData.reduce((s, d) => s + d.masuk, 0);
-    const totalKeluar = fullDailyData.reduce((s, d) => s + d.keluar, 0);
+    const totalMasuk = chartDailyData.reduce((s, d) => s + d.masuk, 0);
+    const totalKeluar = chartDailyData.reduce((s, d) => s + d.keluar, 0);
     const net = totalMasuk - totalKeluar;
     return { totalMasuk, totalKeluar, net };
-  }, [fullDailyData]);
+  }, [chartDailyData]);
 
   const colors = isDark
     ? {
@@ -308,11 +308,11 @@ export const MovementChart: React.FC<MovementChartProps> = ({
   };
 
   const calcRangeStr = React.useMemo(() => {
-    if (!fullDailyData.length) return '';
-    const first = fullDailyData[0].date.split('-').reverse().join('/');
-    const last = fullDailyData[fullDailyData.length - 1].date.split('-').reverse().join('/');
+    if (!chartDailyData.length) return '';
+    const first = chartDailyData[0].date.split('-').reverse().join('/');
+    const last = chartDailyData[chartDailyData.length - 1].date.split('-').reverse().join('/');
     return `${first} - ${last}`;
-  }, [fullDailyData]);
+  }, [chartDailyData]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
@@ -350,7 +350,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
           {/* Slim 1-Line Period Totals Summary */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-xs tabular-nums">
             <span className="font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-              Total 7H:
+              Total {chartDailyData.length || 7}H:
             </span>
             <span className="font-bold text-[var(--neu-green)]">
               +{totals.totalMasuk.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON

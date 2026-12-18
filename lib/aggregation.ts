@@ -779,3 +779,91 @@ export function aggregateSessionData(args: AggregateArgs): AggregatedSession {
     stockCardsJson,
   };
 }
+
+export interface SessionDateCandidate {
+  reportSessionId: string;
+  scopeKey: string;
+  sessionDateStr: string;
+  rows: { dateStr: string; totalQuantity: number }[];
+}
+
+export interface ScopeDateWinner {
+  reportSessionId: string;
+  isExactDate: boolean;
+  absWeight: number;
+}
+
+/**
+ * Memilih sesi pemenang untuk setiap kombinasi (scopeKey, txDate) agar baris susulan/backdated
+ * berukuran kecil di sesi upload terbaru tidak menimpa & menghapus sesi penuh milik hari sebelumnya.
+ *
+ * Aturan (sessions diurutkan createdAt DESC — index lebih kecil = lebih baru):
+ * 1. Jika ada sesi khusus tanggal tsb (`sessionDateStr === txDate`), sesi itu menang,
+ *    kecuali ada sesi lebih baru dengan total tonase >= tonase sesi khusus (re-upload multi-hari lengkap).
+ * 2. Jika tidak ada sesi khusus tanggal tsb, pilih sesi dengan total tonase terbesar (seri -> terbaru).
+ */
+export function selectBestSessionsByScopeDate(
+  sessions: SessionDateCandidate[]
+): Map<string, ScopeDateWinner> {
+  type Entry = ScopeDateWinner & { sessionIndex: number };
+  const buckets = new Map<string, Entry[]>();
+
+  for (let idx = 0; idx < sessions.length; idx++) {
+    const s = sessions[idx];
+    const weightByDate = new Map<string, number>();
+    for (const r of s.rows) {
+      if (!r.dateStr) continue;
+      weightByDate.set(
+        r.dateStr,
+        (weightByDate.get(r.dateStr) ?? 0) + Math.abs(r.totalQuantity || 0)
+      );
+    }
+
+    for (const [txDate, absWeight] of weightByDate.entries()) {
+      const key = `${s.scopeKey}_${txDate}`;
+      let list = buckets.get(key);
+      if (!list) {
+        list = [];
+        buckets.set(key, list);
+      }
+      list.push({
+        reportSessionId: s.reportSessionId,
+        sessionIndex: idx,
+        isExactDate: s.sessionDateStr === txDate,
+        absWeight,
+      });
+    }
+  }
+
+  const winners = new Map<string, ScopeDateWinner>();
+  for (const [key, list] of buckets.entries()) {
+    const exact = list.find((e) => e.isExactDate);
+    if (exact) {
+      let best = exact;
+      for (const cand of list) {
+        if (cand.sessionIndex < exact.sessionIndex && cand.absWeight >= best.absWeight) {
+          best = cand;
+        }
+      }
+      winners.set(key, {
+        reportSessionId: best.reportSessionId,
+        isExactDate: best.isExactDate,
+        absWeight: best.absWeight,
+      });
+    } else {
+      let best = list[0];
+      for (let i = 1; i < list.length; i++) {
+        if (list[i].absWeight > best.absWeight) {
+          best = list[i];
+        }
+      }
+      winners.set(key, {
+        reportSessionId: best.reportSessionId,
+        isExactDate: best.isExactDate,
+        absWeight: best.absWeight,
+      });
+    }
+  }
+
+  return winners;
+}

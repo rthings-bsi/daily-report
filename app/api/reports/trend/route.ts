@@ -12,6 +12,7 @@ import {
   deduplicateMovements,
   isV2Stats,
   RawMovementRow,
+  selectBestSessionsByScopeDate,
   unpackCompactMovements,
 } from "@/lib/aggregation";
 import { getShiftFromTime, getOperationalDateStr } from "@/lib/excel-parser";
@@ -168,17 +169,63 @@ export async function GET(request: NextRequest) {
       return true;
     });
 
+    // Pilih sesi pemenang per (scopeKey, txDate) agar baris susulan/backdated di sesi baru
+    // tidak menimpa sesi penuh hari sebelumnya.
+    const scopeDateWinners = selectBestSessionsByScopeDate(
+      sessions
+        .filter((s) => isV2Stats(s.stats))
+        .map((s) => ({
+          reportSessionId: s.reportSessionId,
+          scopeKey: String(s.gudangId ?? "global"),
+          sessionDateStr: s.dateStr,
+          rows: s.movementSummaries,
+        }))
+    );
+
+    // Hitung bobot data global pemenang per (gudangId, txDate) untuk pembanding terhadap upload lokal non-exact
+    const globalWeightByGudangDate = new Map<string, number>();
+    for (const s of sessions) {
+      if ((s.gudangId === null || s.gudangId === undefined) && isV2Stats(s.stats)) {
+        for (const ms of s.movementSummaries) {
+          const winner = scopeDateWinners.get(`global_${ms.dateStr}`);
+          if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
+          const gId = gudangFromSloc(ms.storageLocation ?? null);
+          if (gId !== null) {
+            const k = `${gId}_${ms.dateStr}`;
+            globalWeightByGudangDate.set(
+              k,
+              (globalWeightByGudangDate.get(k) ?? 0) + Math.abs(ms.totalQuantity || 0)
+            );
+          }
+        }
+      }
+    }
+
     // Identify local gudangs per date so overlapping global rows are excluded
+    // (hanya jika upload lokal memang sesi tanggal tsb, atau bobotnya >= data global utk tanggal tsb)
     const localUploadsByDate = new Map<string, Set<number>>();
+    const markLocalDate = (dStr: string, gId: number) => {
+      if (!dStr) return;
+      if (!localUploadsByDate.has(dStr)) localUploadsByDate.set(dStr, new Set<number>());
+      localUploadsByDate.get(dStr)!.add(gId);
+    };
     for (const s of sessions) {
       if (s.gudangId !== null && s.gudangId !== undefined) {
-        const markDate = (dStr: string) => {
-          if (!dStr) return;
-          if (!localUploadsByDate.has(dStr)) localUploadsByDate.set(dStr, new Set<number>());
-          localUploadsByDate.get(dStr)!.add(s.gudangId!);
-        };
-        markDate(s.dateStr);
-        for (const ms of s.movementSummaries) markDate(ms.dateStr);
+        if (isV2Stats(s.stats)) {
+          const checkedDates = new Set<string>();
+          for (const ms of s.movementSummaries) {
+            if (!ms.dateStr || checkedDates.has(ms.dateStr)) continue;
+            checkedDates.add(ms.dateStr);
+            const winner = scopeDateWinners.get(`${s.gudangId}_${ms.dateStr}`);
+            if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
+            const globalWt = globalWeightByGudangDate.get(`${s.gudangId}_${ms.dateStr}`) ?? 0;
+            if (winner.isExactDate || winner.absWeight >= globalWt) {
+              markLocalDate(ms.dateStr, s.gudangId);
+            }
+          }
+        } else {
+          markLocalDate(s.dateStr, s.gudangId);
+        }
       }
     }
 
@@ -209,7 +256,6 @@ export async function GET(request: NextRequest) {
     };
 
     const candidates: TrendCandidate[] = [];
-    const seenScopeTxDate = new Set<string>();
     const legacyRowsForDedup: any[] = [];
 
     for (const s of sessions) {
@@ -217,11 +263,10 @@ export async function GET(request: NextRequest) {
       const scopeKey = String(s.gudangId ?? "global");
 
       if (isV2Stats(s.stats)) {
-        const datesInSession = new Set<string>();
         for (const ms of s.movementSummaries) {
           const scopeDateKey = `${scopeKey}_${ms.dateStr}`;
-          if (seenScopeTxDate.has(scopeDateKey)) continue;
-          datesInSession.add(scopeDateKey);
+          const winner = scopeDateWinners.get(scopeDateKey);
+          if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
 
           if (isGlobal) {
             const uploadSet = localUploadsByDate.get(ms.dateStr);
@@ -229,6 +274,9 @@ export async function GET(request: NextRequest) {
               const slocGudang = gudangFromSloc(ms.storageLocation ?? null);
               if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
             }
+          } else if (!winner.isExactDate && !localUploadsByDate.get(ms.dateStr)?.has(s.gudangId!)) {
+            // Baris susulan non-exact di sesi lokal lebih kecil dari data global hari tsb -> pakai data global
+            continue;
           }
 
           candidates.push({
@@ -241,7 +289,6 @@ export async function GET(request: NextRequest) {
             quantity: ms.totalQuantity,
           });
         }
-        for (const k of datesInSession) seenScopeTxDate.add(k);
       } else {
         const raw = legacyRawMap.get(s.reportSessionId) || [];
         for (const m of raw) {

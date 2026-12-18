@@ -10,6 +10,7 @@ import {
   MovementSummaryRow,
   preparePreSummarizedUpload,
   RawMovementRow,
+  selectBestSessionsByScopeDate,
   StockSummaryRow,
   stockSummariesToProcessedStocks,
   unpackCompactMovements,
@@ -420,13 +421,11 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // Deduplicate transaction dates across overlapping sessions per gudang scope
-      const seenScopeTxDate = new Set<string>();
-      const collectedSummaries: MovementSummaryRow[] = [];
-
-      for (const s of sessions) {
+      // Pilih sesi pemenang per (scopeKey, txDate) agar baris susulan/backdated di sesi baru
+      // tidak menimpa sesi penuh hari sebelumnya.
+      const preparedForSessions = sessions.map((s) => {
         const isGlobal = s.gudangId === null || s.gudangId === undefined;
-        const scopeKey = isMerger && !gudangIdParam ? String(s.gudangId ?? "global") : String(s.gudangId ?? "global");
+        const scopeKey = String(s.gudangId ?? "global");
         const sourceRows: MovementSummaryRow[] = isV2Stats(s.stats)
           ? (s.movementSummaries || []).map((ms: any) => ({
               dateStr: ms.dateStr,
@@ -447,19 +446,72 @@ export async function GET(req: NextRequest) {
               slowWeight: ms.slowWeight || 0,
             }))
           : legacyMap.get(s.reportSessionId) || [];
+        return { s, isGlobal, scopeKey, sourceRows };
+      });
 
-        const datesInThisSession = new Set<string>();
+      const scopeDateWinners = selectBestSessionsByScopeDate(
+        preparedForSessions.map(({ s, scopeKey, sourceRows }) => ({
+          reportSessionId: s.reportSessionId,
+          scopeKey,
+          sessionDateStr: s.dateStr,
+          rows: sourceRows,
+        }))
+      );
+
+      const globalWeightByGudangDate = new Map<string, number>();
+      for (const { s, isGlobal, sourceRows } of preparedForSessions) {
+        if (!isGlobal) continue;
+        for (const r of sourceRows) {
+          const winner = scopeDateWinners.get(`global_${r.dateStr}`);
+          if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
+          const gId = gudangFromSloc(r.storageLocation ?? null);
+          if (gId !== null) {
+            const k = `${gId}_${r.dateStr}`;
+            globalWeightByGudangDate.set(
+              k,
+              (globalWeightByGudangDate.get(k) ?? 0) + Math.abs(r.totalQuantity || 0)
+            );
+          }
+        }
+      }
+
+      const effectiveLocalByDate = new Map<string, Set<number>>();
+      const markEffectiveLocal = (dStr: string, gId: number) => {
+        if (!dStr) return;
+        if (!effectiveLocalByDate.has(dStr)) effectiveLocalByDate.set(dStr, new Set<number>());
+        effectiveLocalByDate.get(dStr)!.add(gId);
+      };
+      for (const { s, isGlobal, sourceRows } of preparedForSessions) {
+        if (isGlobal || s.gudangId === null || s.gudangId === undefined) continue;
+        const checked = new Set<string>();
+        for (const r of sourceRows) {
+          if (!r.dateStr || checked.has(r.dateStr)) continue;
+          checked.add(r.dateStr);
+          const winner = scopeDateWinners.get(`${s.gudangId}_${r.dateStr}`);
+          if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
+          const globalWt = globalWeightByGudangDate.get(`${s.gudangId}_${r.dateStr}`) ?? 0;
+          if (winner.isExactDate || winner.absWeight >= globalWt) {
+            markEffectiveLocal(r.dateStr, s.gudangId);
+          }
+        }
+      }
+
+      const collectedSummaries: MovementSummaryRow[] = [];
+
+      for (const { s, isGlobal, scopeKey, sourceRows } of preparedForSessions) {
         for (const r of sourceRows) {
           const scopeDateKey = `${scopeKey}_${r.dateStr}`;
-          if (seenScopeTxDate.has(scopeDateKey)) continue;
-          datesInThisSession.add(scopeDateKey);
+          const winner = scopeDateWinners.get(scopeDateKey);
+          if (!winner || winner.reportSessionId !== s.reportSessionId) continue;
 
           if (isGlobal) {
-            const uploadSet = localUploadsByDate.get(r.dateStr);
+            const uploadSet = effectiveLocalByDate.get(r.dateStr);
             if (uploadSet) {
               const slocGudang = gudangFromSloc(r.storageLocation ?? null);
               if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
             }
+          } else if (!winner.isExactDate && !effectiveLocalByDate.get(r.dateStr)?.has(s.gudangId)) {
+            continue;
           }
 
           if (start && r.dateStr < start) continue;
@@ -468,7 +520,6 @@ export async function GET(req: NextRequest) {
 
           collectedSummaries.push(r);
         }
-        for (const k of datesInThisSession) seenScopeTxDate.add(k);
       }
 
       const wrapped = collectedSummaries.map((ms, idx) => ({
@@ -543,32 +594,84 @@ export async function GET(req: NextRequest) {
     // DETAIL PATH (?detail=true — /inbound-destination & /outbound-destination)
     // Uses compact pre-summed v2 detail movements (or legacy rawMovements).
     // ─────────────────────────────────────────────────────────────────────
-    let allRawMovements: RawMovementRow[] = [];
-    const seenDetailScopeDate = new Set<string>();
+    const unpackedDetailSessions = sessions
+      .filter((s) => Boolean(s.rawMovements))
+      .map((s) => {
+        const isGlobal = s.gudangId === null || s.gudangId === undefined;
+        const scopeKey = String(s.gudangId ?? "global");
+        const raw = unpackCompactMovements(s.rawMovements).map((m) => ({
+          ...m,
+          dateStr: m.entryTime
+            ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime)
+            : m.dateStr,
+        }));
+        return { s, isGlobal, scopeKey, raw };
+      });
 
-    for (const s of sessions) {
-      if (!s.rawMovements) continue;
-      const isGlobal = s.gudangId === null || s.gudangId === undefined;
-      const scopeKey = String(s.gudangId ?? "global");
-      const raw = unpackCompactMovements(s.rawMovements);
-      const sessionTxDates = new Set<string>();
+    const detailWinners = selectBestSessionsByScopeDate(
+      unpackedDetailSessions.map(({ s, scopeKey, raw }) => ({
+        reportSessionId: s.reportSessionId,
+        scopeKey,
+        sessionDateStr: s.dateStr,
+        rows: raw.map((m) => ({ dateStr: m.dateStr, totalQuantity: m.quantity })),
+      }))
+    );
 
+    const detailGlobalWt = new Map<string, number>();
+    for (const { s, isGlobal, raw } of unpackedDetailSessions) {
+      if (!isGlobal) continue;
       for (const m of raw) {
-        const opDate = m.entryTime ? getOperationalDateStr(m.entryDate || m.dateStr, m.entryTime) : m.dateStr;
+        const w = detailWinners.get(`global_${m.dateStr}`);
+        if (!w || w.reportSessionId !== s.reportSessionId) continue;
+        const gId = gudangFromSloc(m.storageLocation ?? null);
+        if (gId !== null) {
+          const k = `${gId}_${m.dateStr}`;
+          detailGlobalWt.set(k, (detailGlobalWt.get(k) ?? 0) + Math.abs(m.quantity || 0));
+        }
+      }
+    }
+
+    const detailLocalByDate = new Map<string, Set<number>>();
+    const markDetailLocal = (dStr: string, gId: number) => {
+      if (!dStr) return;
+      if (!detailLocalByDate.has(dStr)) detailLocalByDate.set(dStr, new Set<number>());
+      detailLocalByDate.get(dStr)!.add(gId);
+    };
+    for (const { s, isGlobal, raw } of unpackedDetailSessions) {
+      if (isGlobal || s.gudangId === null || s.gudangId === undefined) continue;
+      const checked = new Set<string>();
+      for (const m of raw) {
+        if (!m.dateStr || checked.has(m.dateStr)) continue;
+        checked.add(m.dateStr);
+        const w = detailWinners.get(`${s.gudangId}_${m.dateStr}`);
+        if (!w || w.reportSessionId !== s.reportSessionId) continue;
+        const globalWt = detailGlobalWt.get(`${s.gudangId}_${m.dateStr}`) ?? 0;
+        if (w.isExactDate || w.absWeight >= globalWt) {
+          markDetailLocal(m.dateStr, s.gudangId);
+        }
+      }
+    }
+
+    let allRawMovements: RawMovementRow[] = [];
+
+    for (const { s, isGlobal, scopeKey, raw } of unpackedDetailSessions) {
+      for (const m of raw) {
+        const opDate = m.dateStr;
         const scopeDateKey = `${scopeKey}_${opDate}`;
-        if (seenDetailScopeDate.has(scopeDateKey)) continue;
-        sessionTxDates.add(scopeDateKey);
+        const w = detailWinners.get(scopeDateKey);
+        if (!w || w.reportSessionId !== s.reportSessionId) continue;
 
         if (isGlobal) {
-          const uploadSet = localUploadsByDate.get(opDate);
+          const uploadSet = detailLocalByDate.get(opDate);
           if (uploadSet) {
             const slocGudang = gudangFromSloc(m.storageLocation ?? null);
             if (slocGudang !== null && uploadSet.has(slocGudang)) continue;
           }
+        } else if (!w.isExactDate && !detailLocalByDate.get(opDate)?.has(s.gudangId)) {
+          continue;
         }
-        allRawMovements.push({ ...m, dateStr: opDate });
+        allRawMovements.push(m);
       }
-      for (const k of sessionTxDates) seenDetailScopeDate.add(k);
     }
 
     if (effectiveGudangId !== null) {
