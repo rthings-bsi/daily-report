@@ -53,15 +53,15 @@ export const StockReport: React.FC<StockReportProps> = ({ data, summary: summary
       const slow = nonPenampungan.filter(s => s.status === 'Slow Moving');
       return {
         fast: {
-          count: fast.length,
+          count: fast.reduce((sum, s) => sum + (s.itemCount ?? 1), 0),
           totalTon: fast.reduce((sum, s) => sum + ((s.tonnage || 0) / 1000), 0),
         },
         slow: {
-          count: slow.length,
+          count: slow.reduce((sum, s) => sum + (s.itemCount ?? 1), 0),
           totalTon: slow.reduce((sum, s) => sum + ((s.tonnage || 0) / 1000), 0),
         },
         penampungan: {
-          count: inPenampungan.length,
+          count: inPenampungan.reduce((sum, s) => sum + (s.itemCount ?? 1), 0),
           totalTon: inPenampungan.reduce((sum, s) => sum + ((s.tonnage || 0) / 1000), 0),
         },
       };

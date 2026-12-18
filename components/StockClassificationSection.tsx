@@ -59,9 +59,9 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       const fast = nonPenampungan.filter(s => s.status === 'Fast Moving');
       const slow = nonPenampungan.filter(s => s.status === 'Slow Moving');
       return build(
-        fast.length,
+        fast.reduce((sum, s) => sum + (s.itemCount ?? 1), 0),
         fast.reduce((sum, s) => sum + (s.tonnage || 0) / 1000, 0),
-        slow.length,
+        slow.reduce((sum, s) => sum + (s.itemCount ?? 1), 0),
         slow.reduce((sum, s) => sum + (s.tonnage || 0) / 1000, 0)
       );
     }
