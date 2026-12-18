@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { GUDANG_LIST } from '@/lib/gudang';
 import { cn } from '@/lib/utils';
-import { gradeBadgeClass, type KpiTemplateDTO } from './kpi-ui-helpers';
+import { gradeBadgeClass, parseApiJson, type KpiTemplateDTO } from './kpi-ui-helpers';
 
 interface PreviewEmployee {
   employeeName: string;
@@ -114,11 +114,11 @@ export const KpiImportModal: React.FC<KpiImportModalProps> = ({
       if (tplId) fd.append('templateId', tplId);
 
       const res = await fetch('/api/kpi/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      const data = await parseApiJson<PreviewResponse & { error?: string }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Gagal membaca file Excel');
       }
-      setPreviewData(data as PreviewResponse);
+      setPreviewData(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca file');
     } finally {
@@ -150,11 +150,11 @@ export const KpiImportModal: React.FC<KpiImportModalProps> = ({
       }
 
       const res = await fetch('/api/kpi/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      const data = await parseApiJson<{ error?: string; assessments?: { id: string }[] }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Gagal menyimpan data KPI');
       }
-      const firstId = data.assessments?.[0]?.id as string | undefined;
+      const firstId = data.assessments?.[0]?.id;
       resetModalState();
       onImported(firstId);
       onClose();
@@ -179,9 +179,9 @@ export const KpiImportModal: React.FC<KpiImportModalProps> = ({
           gudangId: activeFallbackGudang > 0 ? activeFallbackGudang : null,
         }),
       });
-      const data = await res.json();
+      const data = await parseApiJson<{ error?: string; assessments?: { id: string }[] }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal memuat contoh data');
-      const firstId = data.assessments?.[0]?.id as string | undefined;
+      const firstId = data.assessments?.[0]?.id;
       resetModalState();
       onImported(firstId);
       onClose();

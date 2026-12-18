@@ -12,6 +12,8 @@ import {
 import { syncChangeBatchToAssessmentTx } from '@/lib/kpi-change-batch-server';
 import {
   deleteKpiRecordsScopedTx,
+  KPI_INSERT_CHUNK_SIZE,
+  KPI_TX_OPTIONS,
   resolveKpiAccessScope,
   scopeUploadedModuleRows,
   syncModuleAssessmentsAfterImportTx,
@@ -19,8 +21,6 @@ import {
 import { readCompressedJsonBody } from '@/lib/upload-decompress-server';
 
 export const dynamic = 'force-dynamic';
-
-const SQLITE_CHUNK_SIZE = 75;
 
 interface ClientParsedChangeBatchPayload {
   fileName?: unknown;
@@ -195,8 +195,8 @@ export async function POST(req: NextRequest) {
           deleteWhere: (where) => tx.kpiChangeBatchRecord.deleteMany({ where }),
         });
 
-        for (let i = 0; i < scopedRows.length; i += SQLITE_CHUNK_SIZE) {
-          const chunk = scopedRows.slice(i, i + SQLITE_CHUNK_SIZE);
+        for (let i = 0; i < scopedRows.length; i += KPI_INSERT_CHUNK_SIZE) {
+          const chunk = scopedRows.slice(i, i + KPI_INSERT_CHUNK_SIZE);
           await tx.kpiChangeBatchRecord.createMany({
             data: chunk.map((r) => ({
               year: r.year,
@@ -249,7 +249,7 @@ export async function POST(req: NextRequest) {
           syncFn: syncChangeBatchToAssessmentTx,
         });
       },
-      { timeout: 60000, maxWait: 10000 }
+      KPI_TX_OPTIONS
     );
 
     return NextResponse.json({

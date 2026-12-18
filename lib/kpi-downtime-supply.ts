@@ -229,10 +229,15 @@ export function buildMachineMasterMap(
 }
 
 export function parseDowntimeSupplyWorkbook(
-  buffer: Buffer,
+  buffer: Buffer | Uint8Array,
   masterList?: MachineMasterItem[]
 ): DowntimeSupplyParseResult {
-  const wb = XLSX.read(buffer, { type: 'buffer', cellNF: true, cellText: true });
+  const isNodeBuffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer);
+  const wb = XLSX.read(buffer, {
+    type: isNodeBuffer ? 'buffer' : 'array',
+    cellNF: true,
+    cellText: true,
+  });
   const masterMap = buildMachineMasterMap(masterList);
 
   const rows: DowntimeSupplyParsedRow[] = [];

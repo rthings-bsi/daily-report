@@ -175,8 +175,13 @@ export function parseSetlPostDate(
   return null;
 }
 
-export function parseSetlWorkbook(buffer: Buffer): SetlParseResult {
-  const wb = XLSX.read(buffer, { type: 'buffer', cellNF: true, cellText: true });
+export function parseSetlWorkbook(buffer: Buffer | Uint8Array): SetlParseResult {
+  const isNodeBuffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer);
+  const wb = XLSX.read(buffer, {
+    type: isNodeBuffer ? 'buffer' : 'array',
+    cellNF: true,
+    cellText: true,
+  });
   const rows: SetlParsedRow[] = [];
   const warnings: string[] = [];
 

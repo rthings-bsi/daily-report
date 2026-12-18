@@ -11,6 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { SlowMovingParsedRow } from '@/lib/kpi-slow-moving';
+import {
+  compressJsonPayload,
+  formatBytesCompact,
+  MAX_VERCEL_UPLOAD_BYTES,
+} from '@/lib/upload-compress';
+import { parseApiJson } from './kpi-ui-helpers';
 
 interface MonthPreview {
   year: number;
@@ -55,6 +62,16 @@ export const KpiSlowMovingUploadModal: React.FC<KpiSlowMovingUploadModalProps> =
   onImported,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const parsedCacheRef = useRef<{
+    fileName: string;
+    deduplicate: boolean;
+    totalDataRows: number;
+    slowRowsRaw: number;
+    nonSlowSkipped: number;
+    duplicateSkipped: number;
+    rows: SlowMovingParsedRow[];
+    warnings: string[];
+  } | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [deduplicate, setDeduplicate] = useState(true);
   const [fallbackYear, setFallbackYear] = useState(defaultYear);
@@ -64,13 +81,21 @@ export const KpiSlowMovingUploadModal: React.FC<KpiSlowMovingUploadModalProps> =
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [previewData, setPreviewData] = useState<SlowMovingPreviewData | null>(null);
+  const [compressionInfo, setCompressionInfo] = useState<{
+    originalBytes: number;
+    compressedBytes: number;
+    isGzipped: boolean;
+  } | null>(null);
 
   if (!open) return null;
 
   const reset = () => {
+    parsedCacheRef.current = null;
     setSelectedFile(null);
     setPreviewData(null);
+    setCompressionInfo(null);
     setErrorMsg(null);
+    if (fileRef.current) fileRef.current.value = '';
   };
 
   const handleClose = () => {
@@ -82,17 +107,56 @@ export const KpiSlowMovingUploadModal: React.FC<KpiSlowMovingUploadModalProps> =
     setLoadingPreview(true);
     setErrorMsg(null);
     setPreviewData(null);
+    setCompressionInfo(null);
+    parsedCacheRef.current = null;
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('previewOnly', 'true');
-      fd.append('deduplicate', dedup ? 'true' : 'false');
-      fd.append('fallbackYear', String(yr));
+      const { parseSlowMovingWorkbook } = await import('@/lib/kpi-slow-moving');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = parseSlowMovingWorkbook(bytes, { deduplicate: dedup, fallbackYear: yr });
 
-      const res = await fetch('/api/kpi/slow-moving/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      if (parsed.rows.length === 0) {
+        throw new Error(
+          parsed.warnings[0] ||
+            'Tidak ditemukan data PASM = SLOW yang valid di dalam file Excel.'
+        );
+      }
+
+      parsedCacheRef.current = {
+        fileName: file.name,
+        deduplicate: parsed.deduplicated,
+        totalDataRows: parsed.totalDataRows,
+        slowRowsRaw: parsed.slowRowsRaw,
+        nonSlowSkipped: parsed.nonSlowSkipped,
+        duplicateSkipped: parsed.duplicateSkipped,
+        rows: parsed.rows,
+        warnings: parsed.warnings,
+      };
+
+      const compressed = await compressJsonPayload({
+        ...parsedCacheRef.current,
+        previewOnly: true,
+      });
+
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per bulan.`
+        );
+      }
+
+      setCompressionInfo({
+        originalBytes: file.size,
+        compressedBytes: compressed.compressedBytes,
+        isGzipped: compressed.isGzipped,
+      });
+
+      const res = await fetch('/api/kpi/slow-moving/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
+      const data = await parseApiJson<SlowMovingPreviewData & { error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membaca file Slow Moving');
-      setPreviewData(data as SlowMovingPreviewData);
+      setPreviewData(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca file');
     } finally {
@@ -107,21 +171,33 @@ export const KpiSlowMovingUploadModal: React.FC<KpiSlowMovingUploadModalProps> =
   };
 
   const handleCommit = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !parsedCacheRef.current) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      fd.append('previewOnly', 'false');
-      fd.append('deduplicate', deduplicate ? 'true' : 'false');
-      fd.append('fallbackYear', String(fallbackYear));
+      const compressed = await compressJsonPayload({
+        ...parsedCacheRef.current,
+        previewOnly: false,
+      });
 
-      const res = await fetch('/api/kpi/slow-moving/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per bulan.`
+        );
+      }
+
+      const res = await fetch('/api/kpi/slow-moving/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
+      const data = await parseApiJson<{
+        error?: string;
+        months?: { year: number }[];
+      }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan data Slow Moving');
 
-      const yr = (data.months?.[0]?.year as number | undefined) ?? fallbackYear;
+      const yr = data.months?.[0]?.year ?? fallbackYear;
       reset();
       onImported(yr);
       onClose();
@@ -250,9 +326,17 @@ export const KpiSlowMovingUploadModal: React.FC<KpiSlowMovingUploadModalProps> =
               <p className="text-xs font-extrabold text-[var(--neu-text)]">
                 {selectedFile ? selectedFile.name : 'Klik atau seret file Excel Slow Moving ke sini'}
               </p>
-              <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                Bisa 1 bulan atau multi-bulan sekaligus; bulan yang di-upload akan memperbarui bulan tersebut saja
-              </p>
+              {compressionInfo ? (
+                <p className="text-[11px] font-mono text-[var(--neu-green)] mt-0.5">
+                  Auto-kompresi{compressionInfo.isGzipped ? ' (gzip)' : ''}:{' '}
+                  {formatBytesCompact(compressionInfo.originalBytes)} →{' '}
+                  {formatBytesCompact(compressionInfo.compressedBytes)} · 100% data SLOW utuh
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
+                  Bisa 1 bulan atau multi-bulan sekaligus; bulan yang di-upload akan memperbarui bulan tersebut saja
+                </p>
+              )}
             </div>
           </div>
 

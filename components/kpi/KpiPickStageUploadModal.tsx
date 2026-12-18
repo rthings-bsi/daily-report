@@ -11,6 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { PickStageParsedRow } from '@/lib/kpi-pick-stage';
+import {
+  compressJsonPayload,
+  formatBytesCompact,
+  MAX_VERCEL_UPLOAD_BYTES,
+} from '@/lib/upload-compress';
 import { parseApiJson } from './kpi-ui-helpers';
 
 interface PickStageMonthPreview {
@@ -73,6 +79,11 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
   onImported,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const parsedCacheRef = useRef<{
+    fileName: string;
+    rows: PickStageParsedRow[];
+    warnings: string[];
+  } | null>(null);
   const [inputMode, setInputMode] = useState<'file' | 'paste'>('file');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [pasteText, setPasteText] = useState('');
@@ -83,14 +94,22 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [previewData, setPreviewData] = useState<PickStagePreviewData | null>(null);
+  const [compressionInfo, setCompressionInfo] = useState<{
+    originalBytes: number;
+    compressedBytes: number;
+    isGzipped: boolean;
+  } | null>(null);
 
   if (!open) return null;
 
   const reset = () => {
+    parsedCacheRef.current = null;
     setSelectedFile(null);
     setPasteText('');
     setPreviewData(null);
+    setCompressionInfo(null);
     setErrorMsg(null);
+    if (fileRef.current) fileRef.current.value = '';
   };
 
   const handleClose = () => {
@@ -112,13 +131,51 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
     setLoadingPreview(true);
     setErrorMsg(null);
     setPreviewData(null);
+    setCompressionInfo(null);
+    parsedCacheRef.current = null;
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('previewOnly', 'true');
-      fd.append('replaceMode', replaceMode);
+      const { parsePickStageWorkbook } = await import('@/lib/kpi-pick-stage');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = parsePickStageWorkbook(bytes, pickingSlocs);
 
-      const res = await fetch('/api/kpi/pick-stage/import', { method: 'POST', body: fd });
+      if (parsed.totalRows === 0) {
+        throw new Error(
+          parsed.warnings[0] ||
+            'Tidak ditemukan baris data Picking (Actual GI date / Delivery) yang valid pada file atau paste Anda.'
+        );
+      }
+
+      parsedCacheRef.current = {
+        fileName: file.name,
+        rows: parsed.rows,
+        warnings: parsed.warnings,
+      };
+
+      const compressed = await compressJsonPayload({
+        fileName: file.name,
+        previewOnly: true,
+        replaceMode,
+        rows: parsed.rows,
+        warnings: parsed.warnings,
+      });
+
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per minggu atau setengah bulan.`
+        );
+      }
+
+      setCompressionInfo({
+        originalBytes: file.size,
+        compressedBytes: compressed.compressedBytes,
+        isGzipped: compressed.isGzipped,
+      });
+
+      const res = await fetch('/api/kpi/pick-stage/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
       const data = await parseApiJson<PickStagePreviewData & { error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membaca data Picking');
       setPreviewData(data);
@@ -136,17 +193,30 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
   };
 
   const handleCommit = async () => {
-    const file = getActiveFile();
-    if (!file) return;
+    const cached = parsedCacheRef.current;
+    if (!cached) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('previewOnly', 'false');
-      fd.append('replaceMode', replaceMode);
+      const compressed = await compressJsonPayload({
+        fileName: cached.fileName,
+        previewOnly: false,
+        replaceMode,
+        rows: cached.rows,
+        warnings: cached.warnings,
+      });
 
-      const res = await fetch('/api/kpi/pick-stage/import', { method: 'POST', body: fd });
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per minggu atau setengah bulan.`
+        );
+      }
+
+      const res = await fetch('/api/kpi/pick-stage/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
       const data = await parseApiJson<{
         error?: string;
         months?: { year: number }[];
@@ -229,8 +299,10 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
                 <button
                   type="button"
                   onClick={() => {
+                    parsedCacheRef.current = null;
                     setInputMode('file');
                     setPreviewData(null);
+                    setCompressionInfo(null);
                     setErrorMsg(null);
                   }}
                   className={cn(
@@ -245,8 +317,10 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
                 <button
                   type="button"
                   onClick={() => {
+                    parsedCacheRef.current = null;
                     setInputMode('paste');
                     setPreviewData(null);
+                    setCompressionInfo(null);
                     setErrorMsg(null);
                   }}
                   className={cn(
@@ -310,9 +384,17 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
                 <p className="text-xs font-extrabold text-[var(--neu-text)]">
                   {selectedFile ? selectedFile.name : 'Klik atau seret file Excel / TSV Picking SAP ke sini'}
                 </p>
-                <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                  Kolom: Actual GI date, Plant, SLoc, Label ID, Label Type, Picking By, Delivery, Material, Picking Qty
-                </p>
+                {compressionInfo ? (
+                  <p className="text-[11px] font-mono text-[var(--neu-green)] mt-0.5">
+                    Auto-kompresi{compressionInfo.isGzipped ? ' (gzip)' : ''}:{' '}
+                    {formatBytesCompact(compressionInfo.originalBytes)} →{' '}
+                    {formatBytesCompact(compressionInfo.compressedBytes)} · 100% data utuh
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
+                    Kolom: Actual GI date, Plant, SLoc, Label ID, Label Type, Picking By, Delivery, Material, Picking Qty
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -320,8 +402,10 @@ export const KpiPickStageUploadModal: React.FC<KpiPickStageUploadModalProps> = (
               <textarea
                 value={pasteText}
                 onChange={(e) => {
+                  parsedCacheRef.current = null;
                   setPasteText(e.target.value);
                   setPreviewData(null);
+                  setCompressionInfo(null);
                   setErrorMsg(null);
                 }}
                 rows={6}

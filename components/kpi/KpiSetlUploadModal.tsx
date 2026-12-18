@@ -11,6 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import type { SetlParsedRow } from '@/lib/kpi-setl';
+import {
+  compressJsonPayload,
+  formatBytesCompact,
+  MAX_VERCEL_UPLOAD_BYTES,
+} from '@/lib/upload-compress';
+import { parseApiJson } from './kpi-ui-helpers';
 
 interface SetlMonthPreview {
   year: number;
@@ -54,6 +61,11 @@ export const KpiSetlUploadModal: React.FC<KpiSetlUploadModalProps> = ({
   onImported,
 }) => {
   const fileRef = useRef<HTMLInputElement>(null);
+  const parsedCacheRef = useRef<{
+    fileName: string;
+    rows: SetlParsedRow[];
+    warnings: string[];
+  } | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [replaceMode, setReplaceMode] = useState<'by_date' | 'by_month'>('by_date');
   const [dragOver, setDragOver] = useState(false);
@@ -62,13 +74,21 @@ export const KpiSetlUploadModal: React.FC<KpiSetlUploadModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [previewData, setPreviewData] = useState<SetlPreviewData | null>(null);
+  const [compressionInfo, setCompressionInfo] = useState<{
+    originalBytes: number;
+    compressedBytes: number;
+    isGzipped: boolean;
+  } | null>(null);
 
   if (!open) return null;
 
   const reset = () => {
+    parsedCacheRef.current = null;
     setSelectedFile(null);
     setPreviewData(null);
+    setCompressionInfo(null);
     setErrorMsg(null);
+    if (fileRef.current) fileRef.current.value = '';
   };
 
   const handleClose = () => {
@@ -80,16 +100,54 @@ export const KpiSetlUploadModal: React.FC<KpiSetlUploadModalProps> = ({
     setLoadingPreview(true);
     setErrorMsg(null);
     setPreviewData(null);
+    setCompressionInfo(null);
+    parsedCacheRef.current = null;
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('previewOnly', 'true');
-      fd.append('replaceMode', replaceMode);
+      const { parseSetlWorkbook } = await import('@/lib/kpi-setl');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = parseSetlWorkbook(bytes);
 
-      const res = await fetch('/api/kpi/setl/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      if (parsed.rows.length === 0) {
+        throw new Error(
+          parsed.warnings[0] ||
+            'Tidak ditemukan data transaksi SETL (Post.Date & SETL) yang valid di file Excel.'
+        );
+      }
+
+      parsedCacheRef.current = {
+        fileName: file.name,
+        rows: parsed.rows,
+        warnings: parsed.warnings,
+      };
+
+      const compressed = await compressJsonPayload({
+        fileName: file.name,
+        previewOnly: true,
+        replaceMode,
+        rows: parsed.rows,
+        warnings: parsed.warnings,
+      });
+
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per minggu atau setengah bulan.`
+        );
+      }
+
+      setCompressionInfo({
+        originalBytes: file.size,
+        compressedBytes: compressed.compressedBytes,
+        isGzipped: compressed.isGzipped,
+      });
+
+      const res = await fetch('/api/kpi/setl/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
+      const data = await parseApiJson<SetlPreviewData & { error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal membaca file SETL');
-      setPreviewData(data as SetlPreviewData);
+      setPreviewData(data);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membaca file');
     } finally {
@@ -104,20 +162,37 @@ export const KpiSetlUploadModal: React.FC<KpiSetlUploadModalProps> = ({
   };
 
   const handleCommit = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !parsedCacheRef.current) return;
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const fd = new FormData();
-      fd.append('file', selectedFile);
-      fd.append('previewOnly', 'false');
-      fd.append('replaceMode', replaceMode);
+      const cached = parsedCacheRef.current;
+      const compressed = await compressJsonPayload({
+        fileName: cached.fileName,
+        previewOnly: false,
+        replaceMode,
+        rows: cached.rows,
+        warnings: cached.warnings,
+      });
 
-      const res = await fetch('/api/kpi/setl/import', { method: 'POST', body: fd });
-      const data = await res.json();
+      if (compressed.compressedBytes > MAX_VERCEL_UPLOAD_BYTES) {
+        throw new Error(
+          `Ukuran data setelah kompresi masih ${formatBytesCompact(compressed.compressedBytes)} (batas upload ${formatBytesCompact(MAX_VERCEL_UPLOAD_BYTES)}). Silakan pecah file per minggu atau setengah bulan.`
+        );
+      }
+
+      const res = await fetch('/api/kpi/setl/import', {
+        method: 'POST',
+        headers: compressed.headers,
+        body: compressed.body,
+      });
+      const data = await parseApiJson<{
+        error?: string;
+        months?: { year: number }[];
+      }>(res);
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan data SETL');
 
-      const yr = data.months?.[0]?.year as number | undefined;
+      const yr = data.months?.[0]?.year;
       reset();
       onImported(yr);
       onClose();
@@ -223,9 +298,17 @@ export const KpiSetlUploadModal: React.FC<KpiSetlUploadModalProps> = ({
               <p className="text-xs font-extrabold text-[var(--neu-text)]">
                 {selectedFile ? selectedFile.name : 'Klik atau seret file Excel SETL ke sini'}
               </p>
-              <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                Setiap baris dihitung 1 transaksi; baris dengan kolom SETL kosong otomatis ditandai tidak valid
-              </p>
+              {compressionInfo ? (
+                <p className="text-[11px] font-mono text-[var(--neu-green)] mt-0.5">
+                  Auto-kompresi{compressionInfo.isGzipped ? ' (gzip)' : ''}:{' '}
+                  {formatBytesCompact(compressionInfo.originalBytes)} →{' '}
+                  {formatBytesCompact(compressionInfo.compressedBytes)} · 100% data utuh
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
+                  Setiap baris dihitung 1 transaksi; baris dengan kolom SETL kosong otomatis ditandai tidak valid
+                </p>
+              )}
             </div>
           </div>
 

@@ -73,6 +73,8 @@ export const KPI_TX_OPTIONS = {
   maxWait: 10000,
 } as const;
 
+export const KPI_INSERT_CHUNK_SIZE = process.env.DATABASE_URL?.startsWith('file:') ? 75 : 500;
+
 export interface KpiAccessScope {
   isGlobal: boolean;
   allowedGudangs: number[] | null;

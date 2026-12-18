@@ -219,7 +219,7 @@ function readIdCell(cell: XLSX.CellObject | undefined): string {
   return readTextCell(cell);
 }
 
-function loadWorkbookSafe(buffer: Buffer): XLSX.WorkBook {
+function loadWorkbookSafe(buffer: Buffer | Uint8Array): XLSX.WorkBook {
   const isZip =
     buffer.length >= 4 &&
     buffer[0] === 0x50 &&
@@ -234,7 +234,7 @@ function loadWorkbookSafe(buffer: Buffer): XLSX.WorkBook {
     buffer[3] === 0xe0;
 
   if (!isZip && !isOle2) {
-    const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
+    const text = new TextDecoder('utf-8').decode(buffer).replace(/^\uFEFF/, '');
     if (text.includes('\t')) {
       const lines = text.split(/\r?\n/);
       while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
@@ -246,7 +246,8 @@ function loadWorkbookSafe(buffer: Buffer): XLSX.WorkBook {
     }
   }
 
-  return XLSX.read(buffer, { type: 'buffer', cellDates: false });
+  const isNodeBuffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer);
+  return XLSX.read(buffer, { type: isNodeBuffer ? 'buffer' : 'array', cellDates: false });
 }
 
 interface DetectedSheetLayout {
@@ -363,7 +364,7 @@ function detectPickStageLayout(ws: XLSX.WorkSheet): DetectedSheetLayout | null {
 }
 
 export function parsePickStageWorkbook(
-  buffer: Buffer,
+  buffer: Buffer | Uint8Array,
   pickingSlocsRaw: string[] = DEFAULT_PICKING_SLOCS
 ): PickStageParseResult {
   const pickingSlocs = normalizePickingSlocs(pickingSlocsRaw);

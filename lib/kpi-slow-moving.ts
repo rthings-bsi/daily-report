@@ -198,12 +198,17 @@ function getNumericCell(cell: XLSX.CellObject | undefined): number {
 }
 
 export function parseSlowMovingWorkbook(
-  buffer: Buffer,
+  buffer: Buffer | Uint8Array,
   options?: { deduplicate?: boolean; fallbackYear?: number }
 ): SlowMovingParseResult {
   const deduplicate = options?.deduplicate ?? true;
   const fallbackYear = options?.fallbackYear;
-  const wb = XLSX.read(buffer, { type: 'buffer', cellNF: true, cellText: true });
+  const isNodeBuffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer);
+  const wb = XLSX.read(buffer, {
+    type: isNodeBuffer ? 'buffer' : 'array',
+    cellNF: true,
+    cellText: true,
+  });
 
   const warnings: string[] = [];
   let totalDataRows = 0;
