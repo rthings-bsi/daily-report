@@ -61,6 +61,19 @@ export interface SlowMovingMonthlyInput {
   batchCount: number;
   totalBom: number;
   totalEomKg: number;
+  /** Pengeluaran SM murni per Material+Batch (SM masuk/naik diabaikan) */
+  pengeluaranKg?: number | null;
+  /** Tonase SM masuk/naik per Material+Batch yang diabaikan dari perhitungan */
+  masukKg?: number | null;
+}
+
+export interface SlowMovingBatchRow {
+  month: number;
+  gudangId?: number | null;
+  material: string;
+  batch: string;
+  stokBom: number;
+  stockEomKg: number;
 }
 
 export interface SlowMovingMonthlyComputed {
@@ -72,10 +85,12 @@ export interface SlowMovingMonthlyComputed {
   totalBom: number;
   currentEomKg: number | null;
   prevEomKg: number | null;
-  /** Rumus Pengeluaran Perbulan: Total SM Akhir Bulan Ini - SM Akhir Bulan Sebelumnya */
+  /** Rumus Selisih Bersih: Total SM Akhir Bulan Ini - SM Akhir Bulan Sebelumnya */
   deltaEomKg: number | null;
-  /** Tonase SM dimanfaatkan/berkurang: SM Akhir Bulan Sebelumnya - SM Akhir Bulan Ini */
+  /** Pengeluaran SM murni: Σ max(0, EOM Lalu - EOM Ini) per Material+Batch (SM masuk diabaikan) */
   pengeluaranKg: number | null;
+  /** Tonase SM masuk/bertambah yang diabaikan */
+  masukKg?: number | null;
   planKg: number | null;
   achievementPct: number | null;
   tier: KpiTierName | null;
@@ -424,6 +439,89 @@ export function summarizeSlowMovingRows(finalRows: SlowMovingParsedRow[]): SlowM
     }));
 }
 
+/** Kunci pencocokan batch SM (Material + Batch) agar pindah SLoc dalam gudang tidak dihitung keluar. */
+export function getSlowMovingBatchKey(material: string, batch: string): string {
+  return `${cleanStr(material).toUpperCase()}|${cleanStr(batch).toUpperCase()}`;
+}
+
+/**
+ * Mengagregasi data bulanan dan menghitung pengeluaran SM murni per Material+Batch:
+ * Pengeluaran SM = Σ max(0, EOM_{m-1}(k) - EOM_m(k)).
+ * Batch baru / kenaikan stok (SM masuk) diabaikan agar tidak mengurangi nilai pengeluaran.
+ */
+export function computeSlowMovingOutByMonth(
+  prevDecRows: SlowMovingBatchRow[],
+  currentYearRows: SlowMovingBatchRow[]
+): {
+  monthlyInputs: SlowMovingMonthlyInput[];
+  prevYearDecEomKg: number | null;
+} {
+  const prevDecMap = new Map<string, number>();
+  let prevDecSum = 0;
+  for (const r of prevDecRows) {
+    const k = getSlowMovingBatchKey(r.material, r.batch);
+    const eom = r.stockEomKg || 0;
+    prevDecMap.set(k, (prevDecMap.get(k) ?? 0) + eom);
+    prevDecSum += eom;
+  }
+  const hasPrevDec = prevDecRows.length > 0;
+  const prevYearDecEomKg = hasPrevDec ? roundTo(prevDecSum, 2) : null;
+
+  const monthBuckets = new Map<
+    number,
+    { batchCount: number; totalBom: number; totalEomKg: number; byKey: Map<string, number> }
+  >();
+  for (const r of currentYearRows) {
+    let b = monthBuckets.get(r.month);
+    if (!b) {
+      b = { batchCount: 0, totalBom: 0, totalEomKg: 0, byKey: new Map<string, number>() };
+      monthBuckets.set(r.month, b);
+    }
+    const eom = r.stockEomKg || 0;
+    b.batchCount += 1;
+    b.totalBom += r.stokBom || 0;
+    b.totalEomKg += eom;
+    const k = getSlowMovingBatchKey(r.material, r.batch);
+    b.byKey.set(k, (b.byKey.get(k) ?? 0) + eom);
+  }
+
+  const monthlyInputs: SlowMovingMonthlyInput[] = [];
+  for (let m = 1; m <= 12; m++) {
+    const curr = monthBuckets.get(m);
+    if (!curr) continue;
+    const prevMap = m === 1 ? (hasPrevDec ? prevDecMap : null) : monthBuckets.get(m - 1)?.byKey ?? null;
+
+    let pengeluaranKg: number | null = null;
+    let masukKg: number | null = null;
+    if (prevMap !== null) {
+      let outSum = 0;
+      let inSum = 0;
+      for (const [k, pv] of prevMap.entries()) {
+        const cv = curr.byKey.get(k) ?? 0;
+        if (pv > cv) outSum += pv - cv;
+      }
+      for (const [k, cv] of curr.byKey.entries()) {
+        const pv = prevMap.get(k) ?? 0;
+        if (cv > pv) inSum += cv - pv;
+      }
+      pengeluaranKg = roundTo(outSum, 2);
+      masukKg = roundTo(inSum, 2);
+    }
+
+    monthlyInputs.push({
+      month: m,
+      hasData: true,
+      batchCount: curr.batchCount,
+      totalBom: roundTo(curr.totalBom, 2),
+      totalEomKg: roundTo(curr.totalEomKg, 2),
+      pengeluaranKg,
+      masukKg,
+    });
+  }
+
+  return { monthlyInputs, prevYearDecEomKg };
+}
+
 export function getDefaultPemanfaatanSmRule(
   indicators?: KpiIndicatorRule[]
 ): KpiIndicatorRule {
@@ -489,9 +587,16 @@ export function computeSlowMovingMonthlyMetrics(params: {
       currentEomKg !== null && prevEomKg !== null
         ? roundTo(currentEomKg - prevEomKg, 2)
         : null;
-    const pengeluaranKg =
-      currentEomKg !== null && prevEomKg !== null
-        ? roundTo(prevEomKg - currentEomKg, 2)
+    const hasPrecomputedOut =
+      curr?.pengeluaranKg !== undefined && curr?.pengeluaranKg !== null && Number.isFinite(curr.pengeluaranKg);
+    const pengeluaranKg = hasPrecomputedOut
+      ? roundTo(curr!.pengeluaranKg!, 2)
+      : currentEomKg !== null && prevEomKg !== null
+        ? Math.max(0, roundTo(prevEomKg - currentEomKg, 2))
+        : null;
+    const masukKg =
+      curr?.masukKg !== undefined && curr?.masukKg !== null && Number.isFinite(curr.masukKg)
+        ? roundTo(curr.masukKg, 2)
         : null;
 
     const rawPlan = params.monthlyPlanKg[m];
@@ -539,6 +644,7 @@ export function computeSlowMovingMonthlyMetrics(params: {
       prevEomKg,
       deltaEomKg,
       pengeluaranKg,
+      masukKg,
       planKg,
       achievementPct,
       tier,

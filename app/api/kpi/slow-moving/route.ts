@@ -10,8 +10,9 @@ import { GUDANG_LIST } from '@/lib/gudang';
 import { computeAssessmentSummary, KPI_MONTHS_SHORT, roundTo, type KpiIndicatorRule } from '@/lib/kpi';
 import {
   computeSlowMovingMonthlyMetrics,
+  computeSlowMovingOutByMonth,
   getDefaultPemanfaatanSmRule,
-  type SlowMovingMonthlyInput,
+  getSlowMovingBatchKey,
 } from '@/lib/kpi-slow-moving';
 import {
   buildKpiAssessmentWhere,
@@ -74,27 +75,32 @@ export async function GET(req: NextRequest) {
     const prevDecWhere = { year: year - 1, month: 12, ...baseRecordWhere };
     const canQueryPlan = scope.isGlobal || gudangId > 0;
 
-    const [monthGroups, prevDecAgg, rawPlanRow, gudangMonthGroups] = await Promise.all([
-      prisma.kpiSlowMovingRecord.groupBy({
-        by: ['month'],
+    const [currentYearRows, prevDecRows, rawPlanRow] = await Promise.all([
+      prisma.kpiSlowMovingRecord.findMany({
         where: scopeWhere,
-        _count: { id: true },
-        _sum: { stokBom: true, stockEomKg: true },
+        select: {
+          month: true,
+          gudangId: true,
+          material: true,
+          batch: true,
+          stokBom: true,
+          stockEomKg: true,
+        },
       }),
-      prisma.kpiSlowMovingRecord.aggregate({
+      prisma.kpiSlowMovingRecord.findMany({
         where: prevDecWhere,
-        _count: { id: true },
-        _sum: { stockEomKg: true },
+        select: {
+          month: true,
+          gudangId: true,
+          material: true,
+          batch: true,
+          stokBom: true,
+          stockEomKg: true,
+        },
       }),
       canQueryPlan
         ? getKpiSlowMovingPlanForOwner(prisma, { owner, year, gudangId })
         : Promise.resolve(null),
-      prisma.kpiSlowMovingRecord.groupBy({
-        by: ['gudangId', 'month'],
-        where: scopeWhere,
-        _count: { id: true },
-        _sum: { stokBom: true, stockEomKg: true },
-      }),
     ]);
 
     let linkedRule: KpiIndicatorRule | undefined;
@@ -138,16 +144,10 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const prevYearDecEomKg =
-      (prevDecAgg._count.id ?? 0) > 0 ? roundTo(prevDecAgg._sum.stockEomKg ?? 0, 2) : null;
-
-    const monthlyInputs: SlowMovingMonthlyInput[] = monthGroups.map((g) => ({
-      month: g.month,
-      hasData: true,
-      batchCount: g._count.id,
-      totalBom: g._sum.stokBom ?? 0,
-      totalEomKg: g._sum.stockEomKg ?? 0,
-    }));
+    const { monthlyInputs, prevYearDecEomKg } = computeSlowMovingOutByMonth(
+      prevDecRows,
+      currentYearRows
+    );
 
     const { months: monthlyMetrics, summary } = computeSlowMovingMonthlyMetrics({
       monthlyTotals: monthlyInputs,
@@ -157,7 +157,7 @@ export async function GET(req: NextRequest) {
       indicatorRule: linkedRule,
     });
 
-    // Gudang breakdown (1..14 + unclassified) for latest month & previous month
+    // Gudang breakdown (1..14 + unclassified) for target month vs previous month (OUT only per Material+Batch)
     const activeMonths = monthlyMetrics.filter((m) => m.hasData).map((m) => m.month);
     const targetDetailMonth =
       monthParam >= 1 && monthParam <= 12
@@ -174,45 +174,78 @@ export async function GET(req: NextRequest) {
         batchCount: number;
         totalBom: number;
         eomKg: number;
-        prevEomKg: number | null;
-        pengeluaranKg: number | null;
+        currByKey: Map<string, number>;
+        prevByKey: Map<string, number> | null;
       }
     >();
 
-    for (const gm of gudangMonthGroups) {
-      const gKey = gm.gudangId ?? 0;
-      const gInfo = gm.gudangId ? GUDANG_LIST.find((g) => g.gudangId === gm.gudangId) : null;
+    const ensureGudangEntry = (gId: number | null) => {
+      const gKey = gId ?? 0;
       let entry = gudangBreakdownMap.get(gKey);
       if (!entry) {
+        const gInfo = gId ? GUDANG_LIST.find((g) => g.gudangId === gId) : null;
         entry = {
-          gudangId: gm.gudangId,
+          gudangId: gId,
           gudangName: gInfo?.name ?? 'SLoc Lainnya',
           prefix: gInfo?.prefix ?? '—',
           batchCount: 0,
           totalBom: 0,
           eomKg: 0,
-          prevEomKg: null,
-          pengeluaranKg: null,
+          currByKey: new Map<string, number>(),
+          prevByKey: null,
         };
         gudangBreakdownMap.set(gKey, entry);
       }
+      return entry;
+    };
 
-      if (gm.month === targetDetailMonth) {
-        entry.batchCount = gm._count.id;
-        entry.totalBom = roundTo(gm._sum.stokBom ?? 0, 2);
-        entry.eomKg = roundTo(gm._sum.stockEomKg ?? 0, 2);
-      } else if (prevDetailMonth && gm.month === prevDetailMonth) {
-        entry.prevEomKg = roundTo(gm._sum.stockEomKg ?? 0, 2);
-      }
+    const prevSourceRows = prevDetailMonth === null ? prevDecRows : currentYearRows;
+    for (const r of prevSourceRows) {
+      if (prevDetailMonth !== null && r.month !== prevDetailMonth) continue;
+      const entry = ensureGudangEntry(r.gudangId);
+      if (!entry.prevByKey) entry.prevByKey = new Map<string, number>();
+      const k = getSlowMovingBatchKey(r.material, r.batch);
+      entry.prevByKey.set(k, (entry.prevByKey.get(k) ?? 0) + (r.stockEomKg || 0));
+    }
+
+    for (const r of currentYearRows) {
+      if (r.month !== targetDetailMonth) continue;
+      const entry = ensureGudangEntry(r.gudangId);
+      const eom = r.stockEomKg || 0;
+      entry.batchCount += 1;
+      entry.totalBom += r.stokBom || 0;
+      entry.eomKg += eom;
+      const k = getSlowMovingBatchKey(r.material, r.batch);
+      entry.currByKey.set(k, (entry.currByKey.get(k) ?? 0) + eom);
     }
 
     const gudangBreakdown = Array.from(gudangBreakdownMap.values())
-      .filter((g) => g.batchCount > 0 || g.prevEomKg !== null)
-      .map((g) => ({
-        ...g,
-        pengeluaranKg:
-          g.prevEomKg !== null ? roundTo(g.prevEomKg - g.eomKg, 2) : null,
-      }))
+      .filter((g) => g.batchCount > 0 || g.prevByKey !== null)
+      .map((g) => {
+        let prevEomKg: number | null = null;
+        let pengeluaranKg: number | null = null;
+        if (g.prevByKey) {
+          let prevSum = 0;
+          let outSum = 0;
+          for (const [k, pv] of g.prevByKey.entries()) {
+            prevSum += pv;
+            const cv = g.currByKey.get(k) ?? 0;
+            if (pv > cv) outSum += pv - cv;
+          }
+          prevEomKg = roundTo(prevSum, 2);
+          pengeluaranKg = roundTo(outSum, 2);
+        }
+        return {
+          gudangId: g.gudangId,
+          gudangName: g.gudangName,
+          prefix: g.prefix,
+          batchCount: g.batchCount,
+          totalBom: roundTo(g.totalBom, 2),
+          eomKg: roundTo(g.eomKg, 2),
+          prevEomKg,
+          pengeluaranKg,
+        };
+      })
       .sort((a, b) => (a.gudangId ?? 999) - (b.gudangId ?? 999));
 
     // Detail records (paginated)

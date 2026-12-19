@@ -235,6 +235,8 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
       batchCount: m.batchCount,
       totalBom: m.totalBom,
       totalEomKg: m.currentEomKg ?? 0,
+      pengeluaranKg: m.pengeluaranKg,
+      masukKg: m.masukKg,
     }));
 
     const parsedBaseline =
@@ -533,7 +535,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                     : '—'}
                 </div>
                 <div className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                  SM Akhir Bln Lalu − SM Akhir Bln Ini
+                  Batch berkurang / habis saja (SM masuk diabaikan)
                 </div>
               </div>
               <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
@@ -548,22 +550,20 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
             <div className="neu-card p-4 flex items-center justify-between gap-3">
               <div>
                 <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Pengeluaran Pertahun (YTD)
+                  Total Pengeluaran SM (YTD)
                 </div>
                 <div
                   className={cn(
                     'text-xl font-extrabold font-mono mt-1',
-                    summary?.annualReductionKg !== null && summary?.annualReductionKg !== undefined
-                      ? summary.annualReductionKg >= 0
-                        ? 'text-[var(--neu-green)]'
-                        : 'text-[var(--neu-red)]'
+                    summary?.totalPengeluaranMonthsKg !== undefined
+                      ? 'text-[var(--neu-green)]'
                       : 'text-[var(--neu-text)]'
                   )}
                 >
-                  {fmtVal(summary?.annualReductionKg)}
+                  {fmtVal(summary?.totalPengeluaranMonthsKg)}
                 </div>
                 <div className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                  SM Awal Jan − SM Akhir {summary?.endMonthLabel ?? 'Des'}
+                  Akumulasi pengeluaran Jan–{summary?.endMonthLabel ?? 'Des'}
                 </div>
               </div>
               <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
@@ -668,8 +668,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                   Perhitungan Pengeluaran Bulanan & Sinkronisasi ke KPI Pemanfaatan SM
                 </h3>
                 <p className="text-[11px] text-[var(--neu-text-muted)]">
-                  Rumus: <span className="font-mono font-semibold">Selisih = SM Akhir Bln Ini − SM Akhir Bln Sebelumnya</span> ·{' '}
-                  <span className="font-mono font-semibold">Pengeluaran = SM Bln Lalu − SM Bln Ini</span> ·{' '}
+                  Rumus: <span className="font-mono font-semibold">Pengeluaran SM = Σ max(0, EOM Lalu − EOM Ini) per Material+Batch</span> (SM masuk diabaikan) ·{' '}
                   <span className="font-mono font-semibold">Ach% = (Pengeluaran ÷ Rencana) × 100%</span>
                 </p>
               </div>
@@ -806,7 +805,12 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                             : 'text-[var(--neu-text-muted)]'
                         )}
                       >
-                        {fmtVal(m.pengeluaranKg)}
+                        <div>{fmtVal(m.pengeluaranKg)}</div>
+                        {(m.masukKg ?? 0) > 0 && (
+                          <div className="text-[9.5px] font-normal text-[var(--neu-text-muted)]">
+                            +{fmtVal(m.masukKg)} masuk diabaikan
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-1.5 text-right">
                         {canManage ? (

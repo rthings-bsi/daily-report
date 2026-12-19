@@ -2,8 +2,8 @@ import type { Prisma } from '@prisma/client';
 import { type KpiIndicatorRule, type KpiMonthlyEntryInput } from './kpi';
 import {
   computeSlowMovingMonthlyMetrics,
+  computeSlowMovingOutByMonth,
   getDefaultPemanfaatanSmRule,
-  type SlowMovingMonthlyInput,
 } from './kpi-slow-moving';
 import {
   applySyncedKpiEntriesTx,
@@ -83,30 +83,35 @@ export async function collectSlowMovingSyncEntries(
     month: 12,
   };
 
-  const [monthGroups, prevDecAgg] = await Promise.all([
-    client.kpiSlowMovingRecord.groupBy({
-      by: ['month'],
+  const [currentYearRows, prevDecRows] = await Promise.all([
+    client.kpiSlowMovingRecord.findMany({
       where: scopeWhere,
-      _count: { id: true },
-      _sum: { stokBom: true, stockEomKg: true },
+      select: {
+        month: true,
+        gudangId: true,
+        material: true,
+        batch: true,
+        stokBom: true,
+        stockEomKg: true,
+      },
     }),
-    client.kpiSlowMovingRecord.aggregate({
+    client.kpiSlowMovingRecord.findMany({
       where: prevDecWhere,
-      _count: { id: true },
-      _sum: { stockEomKg: true },
+      select: {
+        month: true,
+        gudangId: true,
+        material: true,
+        batch: true,
+        stokBom: true,
+        stockEomKg: true,
+      },
     }),
   ]);
 
-  const prevYearDecEomKg =
-    (prevDecAgg._count.id ?? 0) > 0 ? (prevDecAgg._sum.stockEomKg ?? 0) : null;
-
-  const monthlyInputs: SlowMovingMonthlyInput[] = monthGroups.map((g) => ({
-    month: g.month,
-    hasData: true,
-    batchCount: g._count.id,
-    totalBom: g._sum.stokBom ?? 0,
-    totalEomKg: g._sum.stockEomKg ?? 0,
-  }));
+  const { monthlyInputs, prevYearDecEomKg } = computeSlowMovingOutByMonth(
+    prevDecRows,
+    currentYearRows
+  );
 
   const { months } = computeSlowMovingMonthlyMetrics({
     monthlyTotals: monthlyInputs,
