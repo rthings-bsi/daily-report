@@ -514,11 +514,14 @@ function AuditSlocContent() {
         : 'var(--neu-red-bar)';
 
   const scopeBadgeText = useMemo(() => {
+    if (currentSession) {
+      if (currentSession.gudangId) {
+        return GUDANG_LIST.find(g => g.gudangId === currentSession.gudangId)?.name.toUpperCase() || `GD. ${currentSession.gudangId}`;
+      }
+      return 'TANPA GUDANG';
+    }
     if (selectedGudang) {
       return GUDANG_LIST.find(g => g.gudangId === selectedGudang)?.name.toUpperCase() || `GD. ${selectedGudang}`;
-    }
-    if (currentSession?.gudangId) {
-      return `GD. ${currentSession.gudangId}`;
     }
     return 'SEMUA GUDANG';
   }, [selectedGudang, currentSession]);

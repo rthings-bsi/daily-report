@@ -6,7 +6,29 @@ import {
   parseAuditSlocText,
   AuditSlocParsedRow,
 } from '@/lib/audit-sloc-parser';
-import { getGudangPrefix } from '@/lib/gudang';
+import { getGudangPrefix, gudangFromSloc } from '@/lib/gudang';
+
+function getAuditAccess(ctx: {
+  isAdmin: boolean;
+  roleScope?: 'global' | 'gudang' | 'merger';
+  gudangId: number | null;
+  mergerGudangIds?: number[];
+}) {
+  const hasGlobal = ctx.isAdmin || ctx.roleScope === 'global';
+  const mergerIds =
+    !hasGlobal && ctx.roleScope === 'merger' && ctx.mergerGudangIds?.length
+      ? ctx.mergerGudangIds
+      : null;
+
+  const canAccessGudang = (sessionGudangId: number | null) => {
+    if (hasGlobal) return true;
+    if (sessionGudangId === null) return false;
+    if (mergerIds) return mergerIds.includes(sessionGudangId);
+    return ctx.gudangId !== null && sessionGudangId === ctx.gudangId;
+  };
+
+  return { hasGlobal, mergerIds, canAccessGudang };
+}
 
 export async function GET(req: NextRequest) {
   const ctx = await requireUserContext();
@@ -26,15 +48,27 @@ export async function GET(req: NextRequest) {
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10));
     const limit = Math.min(500, Math.max(10, parseInt(searchParams.get('limit') || '50', 10)));
 
-    const effectiveGudang = ctx.isAdmin
-      ? (gudangParam ? parseInt(gudangParam, 10) : null)
-      : ctx.gudangId;
+    const { hasGlobal, mergerIds, canAccessGudang } = getAuditAccess(ctx);
+    const parsedGudangParam = gudangParam ? parseInt(gudangParam, 10) : null;
+    const requestedGudang =
+      parsedGudangParam !== null && Number.isFinite(parsedGudangParam)
+        ? parsedGudangParam
+        : null;
 
-    const gudangWhere = ctx.isAdmin
-      ? (effectiveGudang ? { OR: [{ gudangId: effectiveGudang }, { gudangId: null }] } : {})
-      : ctx.gudangId === null
-        ? { gudangId: null }
-        : { OR: [{ gudangId: ctx.gudangId }, { gudangId: null }] };
+    const gudangWhere = hasGlobal
+      ? requestedGudang !== null
+        ? { gudangId: requestedGudang }
+        : {}
+      : mergerIds
+        ? {
+            gudangId:
+              requestedGudang !== null && mergerIds.includes(requestedGudang)
+                ? requestedGudang
+                : { in: mergerIds },
+          }
+        : ctx.gudangId !== null
+          ? { gudangId: ctx.gudangId }
+          : { id: '__no_access__' };
 
     // Return list of available sessions if neither sessionId nor latest is requested
     if (!sessionId && !getLatest) {
@@ -84,7 +118,7 @@ export async function GET(req: NextRequest) {
       },
     });
 
-    if (!session) {
+    if (!session || !canAccessGudang(session.gudangId)) {
       return NextResponse.json({ error: 'Sesi audit tidak ditemukan' }, { status: 404 });
     }
 
@@ -251,13 +285,21 @@ export async function POST(req: NextRequest) {
   const permCheck = requirePermission(ctx, 'audit-sloc');
   if (permCheck) return permCheck;
 
+  const { hasGlobal, mergerIds } = getAuditAccess(ctx);
+  if (!hasGlobal && !mergerIds && ctx.gudangId === null) {
+    return NextResponse.json(
+      { error: 'Akun Anda belum terhubung ke gudang mana pun.' },
+      { status: 403 }
+    );
+  }
+
   try {
     const contentType = req.headers.get('content-type') || '';
     let parsedResult;
     let fileName = '';
     let customTitle = '';
     let dateStr = new Date().toISOString().split('T')[0];
-    let customGudangId: number | null = ctx.gudangId;
+    let customGudangId: number | null = hasGlobal ? null : ctx.gudangId;
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await req.formData();
@@ -265,8 +307,11 @@ export async function POST(req: NextRequest) {
       customTitle = (formData.get('title') as string) || '';
       dateStr = (formData.get('dateStr') as string) || dateStr;
       const gId = formData.get('gudangId') as string;
-      if (ctx.isAdmin && gId) {
-        customGudangId = parseInt(gId, 10);
+      if (gId) {
+        const parsedGId = parseInt(gId, 10);
+        if (Number.isFinite(parsedGId) && (hasGlobal || mergerIds?.includes(parsedGId))) {
+          customGudangId = parsedGId;
+        }
       }
 
       if (!file) {
@@ -288,8 +333,11 @@ export async function POST(req: NextRequest) {
       fileName = body.fileName || 'Pasted Data';
       customTitle = body.title || '';
       dateStr = body.dateStr || dateStr;
-      if (ctx.isAdmin && body.gudangId) {
-        customGudangId = parseInt(body.gudangId, 10);
+      if (body.gudangId) {
+        const parsedGId = parseInt(body.gudangId, 10);
+        if (Number.isFinite(parsedGId) && (hasGlobal || mergerIds?.includes(parsedGId))) {
+          customGudangId = parsedGId;
+        }
       }
 
       if (body.rawText) {
@@ -309,11 +357,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Filter by warehouse prefix for non-admin callers
+    // Filter by warehouse prefix for non-global callers
     let validRows = parsedResult.rows;
-    if (!ctx.isAdmin && ctx.gudangId) {
-      const prefix = getGudangPrefix(ctx.gudangId).toUpperCase();
-      validRows = validRows.filter(r => r.sloc.toUpperCase().startsWith(prefix));
+    if (!hasGlobal) {
+      if (mergerIds) {
+        const allowedPrefixes = mergerIds
+          .map(id => getGudangPrefix(id).toUpperCase())
+          .filter(Boolean);
+        validRows = validRows.filter(r =>
+          allowedPrefixes.some(p => r.sloc.toUpperCase().startsWith(p))
+        );
+      } else if (ctx.gudangId) {
+        const prefix = getGudangPrefix(ctx.gudangId).toUpperCase();
+        validRows = validRows.filter(r => r.sloc.toUpperCase().startsWith(prefix));
+      }
     }
 
     if (validRows.length === 0) {
@@ -321,6 +378,20 @@ export async function POST(req: NextRequest) {
         { error: 'Semua baris di luar gudang Anda dan telah disaring.' },
         { status: 422 }
       );
+    }
+
+    // Auto-detect gudangId from SLoc when uploader did not pick a specific warehouse
+    if (customGudangId === null || (mergerIds && !mergerIds.includes(customGudangId))) {
+      const detectedGudangs = new Set(
+        validRows
+          .map(r => gudangFromSloc(r.sloc))
+          .filter((id): id is number => id !== null)
+      );
+      if (detectedGudangs.size === 1) {
+        customGudangId = Array.from(detectedGudangs)[0];
+      } else if (mergerIds) {
+        customGudangId = mergerIds[0];
+      }
     }
 
     // Recompute totals for filtered rows
@@ -435,12 +506,13 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Parameter sessionId diperlukan' }, { status: 400 });
     }
 
+    const { canAccessGudang } = getAuditAccess(ctx);
     const session = await prisma.auditSlocSession.findUnique({
       where: { id: sessionId },
-      select: { id: true },
+      select: { id: true, gudangId: true },
     });
 
-    if (!session) {
+    if (!session || !canAccessGudang(session.gudangId)) {
       return NextResponse.json({ error: 'Sesi audit tidak ditemukan' }, { status: 404 });
     }
 
