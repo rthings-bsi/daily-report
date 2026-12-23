@@ -8,6 +8,8 @@ import {
 } from '@/lib/kpi-pull-server';
 import {
   assertKpiAssessmentAccess,
+  canEditKpiTabs,
+  canPullKpiScorecard,
   resolveKpiAccessScope,
   KPI_TX_OPTIONS,
   applySyncedKpiEntriesTx,
@@ -24,14 +26,14 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr =
-    requirePermission(ctx, 'kpi') ??
-    requirePermission(
-      ctx,
-      'kpi:manage-scorecard',
-      'Forbidden: role Anda tidak memiliki izin menyinkronkan Scorecard KPI'
-    );
+  const permErr = requirePermission(ctx, 'kpi');
   if (permErr) return permErr;
+  if (!canPullKpiScorecard(ctx)) {
+    return NextResponse.json(
+      { error: 'Forbidden: role Anda tidak memiliki izin menarik/menyinkronkan Scorecard KPI' },
+      { status: 403 }
+    );
+  }
 
   try {
     const scope = resolveKpiAccessScope(ctx);
@@ -84,6 +86,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       year,
       gudangId,
       indicators: baseAssessment.indicators,
+      useOfficialDataSource: !canEditKpiTabs(ctx),
     });
 
     const result = await prisma.$transaction(

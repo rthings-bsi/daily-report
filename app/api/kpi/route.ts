@@ -9,12 +9,15 @@ import {
   canEditKpiTabs,
   canManageKpiMaster,
   canManageKpiScorecard,
+  canPullKpiScorecard,
   ensureDefaultKpiTemplate,
   KPI_OWNER_ALL,
   listKpiAvailableOwners,
+  listOfficialKpiDataManagerUsernames,
   resolveKpiAccessScope,
   resolveKpiOwnerFilter,
   resolveKpiWriteGudangId,
+  resolveOfficialKpiModuleOwnersByYear,
   KPI_TX_OPTIONS,
   serializeKpiAssessment,
   serializeKpiTemplate,
@@ -49,10 +52,43 @@ export async function GET(req: NextRequest) {
       extraWhere.department = deptParam;
     }
     const where = buildKpiAssessmentWhere(ctx, extraWhere, ownerParam, true);
+    const isDataManager = canEditKpiTabs(ctx);
     const moduleWhere = buildKpiModuleRecordWhere(ctx, undefined, moduleOwner.effectiveOwner);
+    const moduleGudangWhere = { ...moduleWhere };
+    delete moduleGudangWhere.uploadedBy;
     const uploadLogWhere = assessmentOwner.isAllOwners
       ? {}
       : { uploadedBy: assessmentOwner.effectiveOwner ?? ctx.username };
+
+    // Non-manager users (warehouse operators) read availability from official KPI data managers (one winner per year)
+    const managerUsernames = isDataManager
+      ? []
+      : await listOfficialKpiDataManagerUsernames(prisma);
+    const buildAvailabilityWhere = async (
+      modelProp:
+        | 'kpiSlowMovingRecord'
+        | 'kpiSetlRecord'
+        | 'kpiDowntimeSupplyRecord'
+        | 'kpiChangeBatchRecord'
+        | 'kpiPickStageRecord'
+        | 'kpiMaterialQualityRecord'
+    ): Promise<Record<string, unknown> | null> => {
+      if (isDataManager) return moduleWhere;
+      if (managerUsernames.length === 0) return null;
+      const ownersByYear = await resolveOfficialKpiModuleOwnersByYear(prisma, {
+        modelProp,
+        gudangWhere: moduleGudangWhere,
+        managerUsernames,
+      });
+      if (ownersByYear.size === 0) return null;
+      return {
+        ...moduleGudangWhere,
+        OR: Array.from(ownersByYear.entries()).map(([yr, owner]) => ({
+          year: yr,
+          uploadedBy: owner,
+        })),
+      };
+    };
 
     const [
       assessments,
@@ -84,9 +120,11 @@ export async function GET(req: NextRequest) {
       scope.isGlobal ? listKpiAvailableOwners(ctx) : Promise.resolve([] as string[]),
       (async (): Promise<Record<number, { monthsCount: number; totalRows: number }>> => {
         if (!('kpiSlowMovingRecord' in prisma) || !prisma.kpiSlowMovingRecord) return {};
+        const smWhere = await buildAvailabilityWhere('kpiSlowMovingRecord');
+        if (!smWhere) return {};
         const smGroups = await prisma.kpiSlowMovingRecord.groupBy({
           by: ['year', 'month'],
-          where: moduleWhere,
+          where: smWhere,
           _count: { id: true },
         });
         const map: Record<number, { months: Set<number>; totalRows: number }> = {};
@@ -106,15 +144,17 @@ export async function GET(req: NextRequest) {
         Record<number, { monthsCount: number; totalRows: number; validRows: number }>
       > => {
         if (!('kpiSetlRecord' in prisma) || !prisma.kpiSetlRecord) return {};
+        const setlWhere = await buildAvailabilityWhere('kpiSetlRecord');
+        if (!setlWhere) return {};
         const [setlAll, setlValid] = await Promise.all([
           prisma.kpiSetlRecord.groupBy({
             by: ['year', 'month'],
-            where: moduleWhere,
+            where: setlWhere,
             _count: { id: true },
           }),
           prisma.kpiSetlRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, isValid: true },
+            where: { ...setlWhere, isValid: true },
             _count: { id: true },
           }),
         ]);
@@ -145,16 +185,18 @@ export async function GET(req: NextRequest) {
         >
       > => {
         if (!('kpiDowntimeSupplyRecord' in prisma) || !prisma.kpiDowntimeSupplyRecord) return {};
+        const dsWhere = await buildAvailabilityWhere('kpiDowntimeSupplyRecord');
+        if (!dsWhere) return {};
         const [dsAll, dsOnTime] = await Promise.all([
           prisma.kpiDowntimeSupplyRecord.groupBy({
             by: ['year', 'month'],
-            where: moduleWhere,
+            where: dsWhere,
             _count: { id: true },
             _sum: { tungguBahan: true },
           }),
           prisma.kpiDowntimeSupplyRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, isOnTime: true },
+            where: { ...dsWhere, isOnTime: true },
             _count: { id: true },
           }),
         ]);
@@ -193,20 +235,22 @@ export async function GET(req: NextRequest) {
         >
       > => {
         if (!('kpiChangeBatchRecord' in prisma) || !prisma.kpiChangeBatchRecord) return {};
+        const cbWhere = await buildAvailabilityWhere('kpiChangeBatchRecord');
+        if (!cbWhere) return {};
         const [cbAll, cbErr, cbGrade] = await Promise.all([
           prisma.kpiChangeBatchRecord.groupBy({
             by: ['year', 'month'],
-            where: moduleWhere,
+            where: cbWhere,
             _count: { id: true },
           }),
           prisma.kpiChangeBatchRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, isChangeBatch: true },
+            where: { ...cbWhere, isChangeBatch: true },
             _count: { id: true },
           }),
           prisma.kpiChangeBatchRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, changeType: 'change_grade' },
+            where: { ...cbWhere, changeType: 'change_grade' },
             _count: { id: true },
           }),
         ]);
@@ -240,15 +284,17 @@ export async function GET(req: NextRequest) {
         >
       > => {
         if (!('kpiPickStageRecord' in prisma) || !prisma.kpiPickStageRecord) return {};
+        const psWhere = await buildAvailabilityWhere('kpiPickStageRecord');
+        if (!psWhere) return {};
         const [psAll, psAcc] = await Promise.all([
           prisma.kpiPickStageRecord.groupBy({
             by: ['year', 'month'],
-            where: moduleWhere,
+            where: psWhere,
             _count: { id: true },
           }),
           prisma.kpiPickStageRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, isAccurate: true },
+            where: { ...psWhere, isAccurate: true },
             _count: { id: true },
           }),
         ]);
@@ -283,15 +329,17 @@ export async function GET(req: NextRequest) {
         >
       > => {
         if (!('kpiMaterialQualityRecord' in prisma) || !prisma.kpiMaterialQualityRecord) return {};
+        const mqWhere = await buildAvailabilityWhere('kpiMaterialQualityRecord');
+        if (!mqWhere) return {};
         const [mqAll, mqClosed] = await Promise.all([
           prisma.kpiMaterialQualityRecord.groupBy({
             by: ['year', 'month'],
-            where: moduleWhere,
+            where: mqWhere,
             _count: { id: true },
           }),
           prisma.kpiMaterialQualityRecord.groupBy({
             by: ['year'],
-            where: { ...moduleWhere, isClosed: true },
+            where: { ...mqWhere, isClosed: true },
             _count: { id: true },
           }),
         ]);
@@ -341,8 +389,13 @@ export async function GET(req: NextRequest) {
       },
       canEditMatrix: canEditKpiMatrix(ctx),
       canManageScorecard: canManageKpiScorecard(ctx),
+      canPullScorecard: canPullKpiScorecard(ctx),
       canEditTabs: canEditKpiTabs(ctx),
-      canManage: canManageKpiScorecard(ctx) || canEditKpiTabs(ctx) || canEditKpiMatrix(ctx),
+      canManage:
+        canManageKpiScorecard(ctx) ||
+        canPullKpiScorecard(ctx) ||
+        canEditKpiTabs(ctx) ||
+        canEditKpiMatrix(ctx),
       canManageTemplates: canManageKpiMaster(ctx),
       isGlobalScope: scope.isGlobal,
       currentUsername: ctx.username,
@@ -365,14 +418,14 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr =
-    requirePermission(ctx, 'kpi') ??
-    requirePermission(
-      ctx,
-      'kpi:manage-scorecard',
-      'Forbidden: role Anda tidak memiliki izin membuat Scorecard KPI'
-    );
+  const permErr = requirePermission(ctx, 'kpi');
   if (permErr) return permErr;
+  if (!canPullKpiScorecard(ctx)) {
+    return NextResponse.json(
+      { error: 'Forbidden: role Anda tidak memiliki izin membuat atau menarik Scorecard KPI' },
+      { status: 403 }
+    );
+  }
 
   try {
     const scope = resolveKpiAccessScope(ctx);
@@ -406,7 +459,9 @@ export async function POST(req: NextRequest) {
 
     const gudangScope = resolveKpiWriteGudangId(ctx, body.gudangId, true);
     const moduleGudangId = gudangScope ?? 0;
-    const autoPull = body.autoPullModules !== false && (moduleGudangId > 0 || scope.isGlobal);
+    const autoPull = canManageKpiScorecard(ctx)
+      ? body.autoPullModules !== false && (moduleGudangId > 0 || scope.isGlobal)
+      : moduleGudangId > 0 || scope.isGlobal;
 
     const signOff = {
       ...tpl.signOff,
@@ -423,6 +478,7 @@ export async function POST(req: NextRequest) {
           year: periode,
           gudangId: moduleGudangId,
           indicators: tpl.indicators,
+          useOfficialDataSource: !canEditKpiTabs(ctx),
         })
       : null;
 

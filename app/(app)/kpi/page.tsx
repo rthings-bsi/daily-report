@@ -111,6 +111,7 @@ function KpiPageContent() {
   });
   const [canEditMatrix, setCanEditMatrix] = useState(false);
   const [canManageScorecard, setCanManageScorecard] = useState(false);
+  const [canPullScorecard, setCanPullScorecard] = useState(false);
   const [canEditTabs, setCanEditTabs] = useState(false);
   const [canManageTemplates, setCanManageTemplates] = useState(false);
   const [allowedGudangs, setAllowedGudangs] = useState<number[] | null>(null);
@@ -207,6 +208,7 @@ function KpiPageContent() {
       }
       setCanEditMatrix(Boolean(data.canEditMatrix));
       setCanManageScorecard(Boolean(data.canManageScorecard));
+      setCanPullScorecard(Boolean(data.canPullScorecard ?? data.canManageScorecard));
       setCanEditTabs(Boolean(data.canEditTabs));
       setCanManageTemplates(Boolean(data.canManageTemplates));
       setAllowedGudangs(Array.isArray(data.allowedGudangs) ? (data.allowedGudangs as number[]) : null);
@@ -417,7 +419,7 @@ function KpiPageContent() {
   };
 
   const handlePullModules = async (assessmentId: string) => {
-    if (!canManageScorecard) return;
+    if (!canPullScorecard) return;
     setPullingModules(true);
     try {
       const res = await fetch(`/api/kpi/${assessmentId}/pull`, {
@@ -658,8 +660,8 @@ function KpiPageContent() {
           )}
         </div>
 
-        {/* Compact Input KPI Dropdown */}
-        {canManageScorecard && (
+        {/* Compact Input KPI Dropdown (full) or Create-only button (pull-scorecard role) */}
+        {canManageScorecard ? (
           <div className="relative">
             <button
               type="button"
@@ -718,7 +720,16 @@ function KpiPageContent() {
               </>
             )}
           </div>
-        )}
+        ) : canPullScorecard ? (
+          <button
+            type="button"
+            onClick={() => setCreateModalOpen(true)}
+            className="h-9 px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus size={14} />
+            <span className="hidden sm:inline">Buat Scorecard</span>
+          </button>
+        ) : null}
       </PageHeader>
 
       <div className="max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 py-5 sm:py-6 space-y-5">
@@ -955,8 +966,10 @@ function KpiPageContent() {
                         Belum Ada Scorecard KPI
                       </h2>
                       <p className="text-xs text-[var(--neu-text-muted)] leading-relaxed">
-                        {canManageScorecard
-                          ? 'Tab ini menarik dan menggabungkan nilai otomatis dari tab pendukung (Slow Moving, SETL Timeliness, dll) ke Form KPI SPINDO SKF/MR/WHT/X/02. Buat Scorecard baru terlebih dahulu atau upload file Form KPI yang sudah ada.'
+                        {canPullScorecard
+                          ? canManageScorecard
+                            ? 'Tab ini menarik dan menggabungkan nilai otomatis dari tab pendukung (Slow Moving, SETL Timeliness, dll) ke Form KPI SPINDO SKF/MR/WHT/X/02. Buat Scorecard baru terlebih dahulu atau upload file Form KPI yang sudah ada.'
+                            : 'Tab ini menarik dan menggabungkan nilai otomatis dari data resmi Pengelola Data KPI (Slow Moving, SETL Timeliness, dll) sesuai gudang Anda. Klik tombol di bawah untuk membuat Scorecard dan menarik datanya.'
                           : 'Belum ada scorecard penilaian KPI untuk cakupan gudang Anda pada periode ini.'}
                       </p>
 
@@ -1035,7 +1048,7 @@ function KpiPageContent() {
                         </div>
                       )}
                     </div>
-                    {canManageScorecard && (
+                    {canPullScorecard && (
                       <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                         <button
                           type="button"
@@ -1044,26 +1057,30 @@ function KpiPageContent() {
                         >
                           <Plus size={14} /> Buat Scorecard &amp; Tarik Data Tab
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setImportModalOpen(true)}
-                          className="h-10 px-4 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 cursor-pointer"
-                        >
-                          <Upload size={14} /> Upload Form Excel KPI
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleQuickLoadSample}
-                          disabled={loadingSample}
-                          className="h-10 px-4 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-2 cursor-pointer"
-                        >
-                          {loadingSample ? (
-                            <Loader2 size={14} className="animate-spin" />
-                          ) : (
-                            <Sparkles size={14} />
-                          )}
-                          Muat Contoh Data (MULYONO 2026)
-                        </button>
+                        {canManageScorecard && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setImportModalOpen(true)}
+                              className="h-10 px-4 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 cursor-pointer"
+                            >
+                              <Upload size={14} /> Upload Form Excel KPI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleQuickLoadSample}
+                              disabled={loadingSample}
+                              className="h-10 px-4 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-2 cursor-pointer"
+                            >
+                              {loadingSample ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Sparkles size={14} />
+                              )}
+                              Muat Contoh Data (MULYONO 2026)
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1232,7 +1249,7 @@ function KpiPageContent() {
                             </div>
                           </div>
 
-                          {canManageScorecard && (
+                          {canPullScorecard && (
                             <div className="flex items-center gap-2 ml-auto">
                               <button
                                 type="button"
@@ -1673,23 +1690,23 @@ function KpiPageContent() {
         }}
       />
 
+      {canPullScorecard && (
+        <KpiCreateScorecardModal
+          open={createModalOpen}
+          onClose={() => setCreateModalOpen(false)}
+          templates={templates}
+          allowedGudangs={allowedGudangs}
+          onCreated={(newId) => void reloadAfterSelfMutation(newId)}
+        />
+      )}
       {canManageScorecard && (
-        <>
-          <KpiCreateScorecardModal
-            open={createModalOpen}
-            onClose={() => setCreateModalOpen(false)}
-            templates={templates}
-            allowedGudangs={allowedGudangs}
-            onCreated={(newId) => void reloadAfterSelfMutation(newId)}
-          />
-          <KpiImportModal
-            open={importModalOpen}
-            onClose={() => setImportModalOpen(false)}
-            templates={templates}
-            allowedGudangs={allowedGudangs}
-            onImported={(firstId) => void reloadAfterSelfMutation(firstId)}
-          />
-        </>
+        <KpiImportModal
+          open={importModalOpen}
+          onClose={() => setImportModalOpen(false)}
+          templates={templates}
+          allowedGudangs={allowedGudangs}
+          onImported={(firstId) => void reloadAfterSelfMutation(firstId)}
+        />
       )}
     </div>
   );

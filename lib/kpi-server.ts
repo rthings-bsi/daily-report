@@ -129,6 +129,14 @@ export function canManageKpiScorecard(ctx: UserContext): boolean {
   return ctx.isAdmin || hasPermission(ctx, 'kpi:manage-scorecard');
 }
 
+export function canPullKpiScorecard(ctx: UserContext): boolean {
+  return (
+    ctx.isAdmin ||
+    hasPermission(ctx, 'kpi:pull-scorecard') ||
+    hasPermission(ctx, 'kpi:manage-scorecard')
+  );
+}
+
 export function canEditKpiTabs(ctx: UserContext): boolean {
   return ctx.isAdmin || hasPermission(ctx, 'kpi:edit-tabs');
 }
@@ -386,6 +394,212 @@ export function scopeUploadedModuleRows<T extends { gudangId: number | null }>(
   }
 
   return { rows: scoped, warnings, skippedOtherGudang };
+}
+
+export const KPI_NO_OFFICIAL_OWNER = '__no_official_owner__';
+
+export type KpiModuleModelKey =
+  | 'kpiSlowMovingRecord'
+  | 'kpiSetlRecord'
+  | 'kpiDowntimeSupplyRecord'
+  | 'kpiChangeBatchRecord'
+  | 'kpiPickStageRecord'
+  | 'kpiMaterialQualityRecord';
+
+type KpiModuleDelegateLike = {
+  groupBy: (args: Record<string, unknown>) => Promise<
+    Array<{
+      year?: number;
+      uploadedBy: string | null;
+      _max?: { createdAt?: Date | null };
+    }>
+  >;
+};
+
+function getKpiModuleDelegate(
+  client: PrismaLike,
+  modelProp: KpiModuleModelKey
+): KpiModuleDelegateLike | null {
+  const rec = client as unknown as Record<string, unknown>;
+  const delegate = rec[modelProp];
+  if (!delegate || typeof delegate !== 'object') return null;
+  return delegate as KpiModuleDelegateLike;
+}
+
+/** Mengembalikan daftar username role Pengelola Data KPI (admin & role dengan izin `kpi:edit-tabs`), admin di urutan awal. */
+export async function listOfficialKpiDataManagerUsernames(
+  client: PrismaLike
+): Promise<string[]> {
+  const roles = await client.roleConfig.findMany({
+    select: { roleId: true, permissions: true },
+  });
+  const managerRoleIds = new Set<string>(['admin']);
+  for (const r of roles) {
+    const perms = safeJsonParse<unknown>(r.permissions, []);
+    if (Array.isArray(perms) && perms.includes('kpi:edit-tabs')) {
+      managerRoleIds.add(r.roleId);
+    }
+  }
+  const users = await client.user.findMany({
+    where: { role: { in: Array.from(managerRoleIds) } },
+    select: { username: true, role: true },
+    orderBy: [{ createdAt: 'asc' }],
+  });
+  const ordered = [
+    ...users.filter((u) => u.role === 'admin').map((u) => u.username),
+    ...users.filter((u) => u.role !== 'admin').map((u) => u.username),
+  ];
+  return Array.from(new Set(ordered.filter(Boolean)));
+}
+
+/** Memilih satu sumber Pengelola Data KPI resmi per modul/tahun/gudang berdasarkan upload terbaru (tie-break: admin dulu) untuk cegah double-count. */
+export function pickOfficialOwnerFromGroups(
+  rows: Array<{ uploadedBy: string | null; _max?: { createdAt?: Date | null } }>,
+  managerUsernames: string[]
+): string | null {
+  if (rows.length === 0 || managerUsernames.length === 0) return null;
+  const rankMap = new Map<string, number>();
+  managerUsernames.forEach((u, idx) => rankMap.set(u, idx));
+
+  let bestOwner: string | null = null;
+  let bestTime = -1;
+  let bestRank = Number.MAX_SAFE_INTEGER;
+
+  for (const row of rows) {
+    const owner = row.uploadedBy?.trim();
+    if (!owner) continue;
+    const rank = rankMap.get(owner);
+    if (rank === undefined) continue;
+    const t = row._max?.createdAt instanceof Date ? row._max.createdAt.getTime() : 0;
+    if (t > bestTime || (t === bestTime && rank < bestRank)) {
+      bestOwner = owner;
+      bestTime = t;
+      bestRank = rank;
+    }
+  }
+  return bestOwner;
+}
+
+export async function resolveOfficialKpiModuleOwner(
+  client: PrismaLike,
+  params: {
+    modelProp: KpiModuleModelKey;
+    gudangWhere: Record<string, unknown>;
+    year?: number;
+    managerUsernames?: string[];
+  }
+): Promise<string | null> {
+  const delegate = getKpiModuleDelegate(client, params.modelProp);
+  if (!delegate) return null;
+  const managers =
+    params.managerUsernames ?? (await listOfficialKpiDataManagerUsernames(client));
+  if (managers.length === 0) return null;
+
+  const where: Record<string, unknown> = {
+    ...params.gudangWhere,
+    uploadedBy: { in: managers },
+  };
+  if (params.year !== undefined) {
+    where.year = params.year;
+  }
+
+  const groups = await delegate.groupBy({
+    by: ['uploadedBy'],
+    where,
+    _max: { createdAt: true },
+  });
+  return pickOfficialOwnerFromGroups(groups, managers);
+}
+
+/** Peta owner resmi per tahun (`year -> username`) untuk satu modul agar `GET /api/kpi` bebas double-count. */
+export async function resolveOfficialKpiModuleOwnersByYear(
+  client: PrismaLike,
+  params: {
+    modelProp: KpiModuleModelKey;
+    gudangWhere: Record<string, unknown>;
+    managerUsernames: string[];
+  }
+): Promise<Map<number, string>> {
+  const result = new Map<number, string>();
+  if (params.managerUsernames.length === 0) return result;
+  const delegate = getKpiModuleDelegate(client, params.modelProp);
+  if (!delegate) return result;
+
+  const groups = await delegate.groupBy({
+    by: ['year', 'uploadedBy'],
+    where: {
+      ...params.gudangWhere,
+      uploadedBy: { in: params.managerUsernames },
+    },
+    _max: { createdAt: true },
+  });
+
+  const byYear = new Map<
+    number,
+    Array<{ uploadedBy: string | null; _max?: { createdAt?: Date | null } }>
+  >();
+  for (const g of groups) {
+    if (typeof g.year !== 'number') continue;
+    if (!byYear.has(g.year)) byYear.set(g.year, []);
+    byYear.get(g.year)!.push(g);
+  }
+  for (const [yr, list] of byYear.entries()) {
+    const picked = pickOfficialOwnerFromGroups(list, params.managerUsernames);
+    if (picked) result.set(yr, picked);
+  }
+  return result;
+}
+
+/**
+ * Menentukan filter sumber data untuk halaman/API tab pendukung KPI:
+ * - Role Pengelola Data (`admin` / `kpi:edit-tabs`): melihat workspace upload sendiri (atau filter owner utk global).
+ * - Role non-pengelola (user gudang): membaca data resmi dari Pengelola Data KPI per gudang & tahun.
+ */
+export async function resolveKpiModuleReadContext(
+  client: PrismaLike,
+  ctx: UserContext,
+  params: {
+    modelProp: KpiModuleModelKey;
+    gudangWhere: Record<string, unknown>;
+    requestedOwner?: string | null;
+  }
+): Promise<{
+  isOfficialMode: boolean;
+  yearWhereOwner: Record<string, unknown>;
+  resolveOwnerForYear: (year: number) => Promise<string>;
+}> {
+  if (canEditKpiTabs(ctx)) {
+    const { effectiveOwner } = resolveKpiOwnerFilter(ctx, params.requestedOwner, false);
+    const owner = effectiveOwner ?? ctx.username;
+    return {
+      isOfficialMode: false,
+      yearWhereOwner: { uploadedBy: owner },
+      resolveOwnerForYear: async () => owner,
+    };
+  }
+
+  const managerUsernames = await listOfficialKpiDataManagerUsernames(client);
+  if (managerUsernames.length === 0) {
+    return {
+      isOfficialMode: true,
+      yearWhereOwner: { uploadedBy: KPI_NO_OFFICIAL_OWNER },
+      resolveOwnerForYear: async () => KPI_NO_OFFICIAL_OWNER,
+    };
+  }
+
+  return {
+    isOfficialMode: true,
+    yearWhereOwner: { uploadedBy: { in: managerUsernames } },
+    resolveOwnerForYear: async (year: number) => {
+      const picked = await resolveOfficialKpiModuleOwner(client, {
+        modelProp: params.modelProp,
+        gudangWhere: params.gudangWhere,
+        year,
+        managerUsernames,
+      });
+      return picked ?? KPI_NO_OFFICIAL_OWNER;
+    },
+  };
 }
 
 export function buildKpiModuleSyncScopeWhere(

@@ -4,9 +4,12 @@ import { collectDowntimeSupplySyncEntries } from './kpi-downtime-supply-server';
 import { collectMaterialQualitySyncEntries } from './kpi-material-quality-server';
 import { collectPickStageSyncEntries } from './kpi-pick-stage-server';
 import {
+  listOfficialKpiDataManagerUsernames,
+  resolveOfficialKpiModuleOwner,
   saveKpiModuleLinkForOwnerTx,
   saveKpiSlowMovingPlanForOwnerTx,
   type KpiModuleLinkKey,
+  type KpiModuleModelKey,
   type KpiStoredSlowMovingPlan,
   type PrismaLike,
   type SerializedKpiAssessment,
@@ -38,17 +41,53 @@ export async function collectAllKpiModulesData(
     year: number;
     gudangId: number;
     indicators: KpiIndicatorRule[];
+    useOfficialDataSource?: boolean;
   }
 ): Promise<CollectedKpiModulesResult> {
-  const { owner, year, gudangId, indicators } = params;
+  const { owner, year, gudangId, indicators, useOfficialDataSource } = params;
+
+  const emptyEntries = { entries: [] as KpiMonthlyEntryInput[], skipped: false, totalCount: 0 };
+  let smOwner: string | null = owner;
+  let setlOwner: string | null = owner;
+  let dsOwner: string | null = owner;
+  let cbOwner: string | null = owner;
+  let psOwner: string | null = owner;
+  let mqOwner: string | null = owner;
+
+  if (useOfficialDataSource) {
+    const managerUsernames = await listOfficialKpiDataManagerUsernames(client);
+    const gudangWhere = gudangId > 0 ? { gudangId } : {};
+    const resolveMod = (modelProp: KpiModuleModelKey) =>
+      resolveOfficialKpiModuleOwner(client, { modelProp, gudangWhere, year, managerUsernames });
+    [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner] = await Promise.all([
+      resolveMod('kpiSlowMovingRecord'),
+      resolveMod('kpiSetlRecord'),
+      resolveMod('kpiDowntimeSupplyRecord'),
+      resolveMod('kpiChangeBatchRecord'),
+      resolveMod('kpiPickStageRecord'),
+      resolveMod('kpiMaterialQualityRecord'),
+    ]);
+  }
 
   const [sm, setl, ds, cb, ps, mq] = await Promise.all([
-    collectSlowMovingSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
-    collectSetlSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
-    collectDowntimeSupplySyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
-    collectChangeBatchSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
-    collectPickStageSyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
-    collectMaterialQualitySyncEntries(client, { year, gudangId, ownerUsername: owner, indicators }),
+    smOwner
+      ? collectSlowMovingSyncEntries(client, { year, gudangId, ownerUsername: smOwner, indicators })
+      : Promise.resolve({ entries: [] as KpiMonthlyEntryInput[], planRow: null, skipped: false, hasPlan: false }),
+    setlOwner
+      ? collectSetlSyncEntries(client, { year, gudangId, ownerUsername: setlOwner, indicators })
+      : Promise.resolve(emptyEntries),
+    dsOwner
+      ? collectDowntimeSupplySyncEntries(client, { year, gudangId, ownerUsername: dsOwner, indicators })
+      : Promise.resolve(emptyEntries),
+    cbOwner
+      ? collectChangeBatchSyncEntries(client, { year, gudangId, ownerUsername: cbOwner, indicators })
+      : Promise.resolve(emptyEntries),
+    psOwner
+      ? collectPickStageSyncEntries(client, { year, gudangId, ownerUsername: psOwner, indicators })
+      : Promise.resolve(emptyEntries),
+    mqOwner
+      ? collectMaterialQualitySyncEntries(client, { year, gudangId, ownerUsername: mqOwner, indicators })
+      : Promise.resolve({ ...emptyEntries, ruleCode: 'pipa_nc_sortir' }),
   ]);
 
   const entries: KpiMonthlyEntryInput[] = [

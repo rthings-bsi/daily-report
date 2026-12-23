@@ -19,6 +19,7 @@ import {
   ensureDefaultKpiTemplate,
   getKpiModuleLinkForOwner,
   resolveKpiModuleQueryScope,
+  resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
   serializeKpiTemplate,
 } from '@/lib/kpi-server';
@@ -54,14 +55,16 @@ export async function GET(req: NextRequest) {
       ctx,
       Number.isFinite(reqGudang) && reqGudang >= 0 && reqGudang <= 14 ? reqGudang : 0
     );
-    const { effectiveOwner } = resolveKpiOwnerFilter(ctx, ownerParam, false);
-    const owner = effectiveOwner ?? ctx.username;
-    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
+    const readCtx = await resolveKpiModuleReadContext(prisma, ctx, {
+      modelProp: 'kpiMaterialQualityRecord',
+      gudangWhere: scope.gudangWhere,
+      requestedOwner: ownerParam,
+    });
     const gudangId = scope.effectiveGudangId;
 
     const yearGroups = await prisma.kpiMaterialQualityRecord.groupBy({
       by: ['year'],
-      where: baseRecordWhere,
+      where: { ...scope.gudangWhere, ...readCtx.yearWhereOwner },
       orderBy: { year: 'desc' },
     });
     const availableYears = yearGroups.map((y) => y.year);
@@ -69,6 +72,9 @@ export async function GET(req: NextRequest) {
       Number.isFinite(yearParam) && yearParam >= 2020
         ? yearParam
         : availableYears[0] ?? new Date().getFullYear();
+
+    const owner = await readCtx.resolveOwnerForYear(year);
+    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
 
     const scopeWhere = { year, ...baseRecordWhere };
     const canQueryLink = scope.isGlobal || gudangId > 0;

@@ -21,6 +21,7 @@ import {
   canManageKpiMaster,
   getKpiModuleLinkForOwner,
   resolveKpiModuleQueryScope,
+  resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
 } from '@/lib/kpi-server';
 
@@ -56,20 +57,23 @@ export async function GET(req: NextRequest) {
       ctx,
       Number.isFinite(reqGudang) && reqGudang >= 0 && reqGudang <= 14 ? reqGudang : 0
     );
-    const { effectiveOwner } = resolveKpiOwnerFilter(ctx, ownerParam, false);
-    const owner = effectiveOwner ?? ctx.username;
-    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
+    const readCtx = await resolveKpiModuleReadContext(prisma, ctx, {
+      modelProp: 'kpiPickStageRecord',
+      gudangWhere: scope.gudangWhere,
+      requestedOwner: ownerParam,
+    });
     const gudangId = scope.effectiveGudangId;
+    const yearScopeWhere = { ...scope.gudangWhere, ...readCtx.yearWhereOwner };
 
     const [yearGroups, pickingSlocs, detectedSlocRows] = await Promise.all([
       prisma.kpiPickStageRecord.groupBy({
         by: ['year'],
-        where: baseRecordWhere,
+        where: yearScopeWhere,
         orderBy: { year: 'desc' },
       }),
       getPickingSlocs(),
       prisma.kpiPickStageRecord.findMany({
-        where: { sloc: { not: '' }, ...baseRecordWhere },
+        where: { sloc: { not: '' }, ...yearScopeWhere },
         select: { sloc: true },
         distinct: ['sloc'],
       }),
@@ -81,6 +85,8 @@ export async function GET(req: NextRequest) {
         ? yearParam
         : availableYears[0] ?? new Date().getFullYear();
 
+    const owner = await readCtx.resolveOwnerForYear(year);
+    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
     const scopeWhere = { year, ...baseRecordWhere };
     const monthScopeWhere =
       monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere;

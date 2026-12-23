@@ -20,6 +20,7 @@ import {
   getKpiSlowMovingPlanForOwner,
   listKpiSlowMovingPlansForOwnerTx,
   resolveKpiModuleQueryScope,
+  resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
   serializeKpiAssessment,
 } from '@/lib/kpi-server';
@@ -54,15 +55,17 @@ export async function GET(req: NextRequest) {
       ctx,
       Number.isFinite(reqGudang) && reqGudang >= 0 && reqGudang <= 14 ? reqGudang : 0
     );
-    const { effectiveOwner } = resolveKpiOwnerFilter(ctx, ownerParam, false);
-    const owner = effectiveOwner ?? ctx.username;
-    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
+    const readCtx = await resolveKpiModuleReadContext(prisma, ctx, {
+      modelProp: 'kpiSlowMovingRecord',
+      gudangWhere: scope.gudangWhere,
+      requestedOwner: ownerParam,
+    });
     const gudangId = scope.effectiveGudangId;
 
     // Available years within caller warehouse + owner scope
     const yearGroups = await prisma.kpiSlowMovingRecord.groupBy({
       by: ['year'],
-      where: baseRecordWhere,
+      where: { ...scope.gudangWhere, ...readCtx.yearWhereOwner },
       orderBy: { year: 'desc' },
     });
     const availableYears = yearGroups.map((y) => y.year);
@@ -71,6 +74,8 @@ export async function GET(req: NextRequest) {
       ? yearParam
       : availableYears[0] ?? currentYr;
 
+    const owner = await readCtx.resolveOwnerForYear(year);
+    const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
     const scopeWhere = { year, ...baseRecordWhere };
     const prevDecWhere = { year: year - 1, month: 12, ...baseRecordWhere };
     const canQueryPlan = scope.isGlobal || gudangId > 0;
