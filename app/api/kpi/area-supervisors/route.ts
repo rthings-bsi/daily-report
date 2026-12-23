@@ -5,7 +5,6 @@ import {
   KPI_AREA_SUPERVISORS_SETTING_KEY,
   normalizeAreaSupervisorMap,
 } from '@/lib/kpi-area-supervisors';
-import { canManageEmployees } from '@/lib/kpi-employee-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +26,7 @@ export async function GET() {
     const parsed = row?.value ? JSON.parse(row.value) : {};
     return NextResponse.json({
       supervisors: normalizeAreaSupervisorMap(parsed),
-      canManage: canManageEmployees(ctx),
+      canManage: ctx.isAdmin,
     });
   } catch (err) {
     return respondError(err);
@@ -38,9 +37,9 @@ export async function PUT(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  if (!canManageEmployees(ctx)) {
+  if (!ctx.isAdmin) {
     return NextResponse.json(
-      { error: 'Forbidden: hanya admin/pengelola Master Karyawan yang dapat mengatur Supervisor Area' },
+      { error: 'Forbidden: hanya Admin yang dapat mengatur Supervisor Area' },
       { status: 403 }
     );
   }

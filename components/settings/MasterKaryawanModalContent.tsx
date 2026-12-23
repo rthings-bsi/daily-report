@@ -706,19 +706,21 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
                   <RefreshCw size={11.5} className={syncing ? 'animate-spin' : ''} />
                   <span className="hidden sm:inline">Tarik KPI</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleSupervisorPanel}
-                  title="Atur Supervisor (WAREHOUSE SECT. HEAD) per area/gudang"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-                    supervisorOpen
-                      ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
-                      : 'text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
-                  }`}
-                >
-                  <UserCheck size={11.5} />
-                  <span className="hidden sm:inline">Supervisor</span>
-                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={toggleSupervisorPanel}
+                    title="Atur Supervisor (WAREHOUSE SECT. HEAD) per area/gudang"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                      supervisorOpen
+                        ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                        : 'text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
+                    }`}
+                  >
+                    <UserCheck size={11.5} />
+                    <span className="hidden sm:inline">Supervisor</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={toggleUploadPanel}
@@ -745,8 +747,8 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
           )}
         </div>
 
-        {/* Contextual Supervisor per Area Panel */}
-        {canManage && supervisorOpen && (
+        {/* Contextual Supervisor per Area Panel (Admin only) */}
+        {isAdmin && supervisorOpen && (
           <div className="p-4 rounded-2xl bg-[var(--neu-surface)] border border-[var(--neu-divider)] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
