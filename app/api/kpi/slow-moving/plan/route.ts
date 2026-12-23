@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
 import {
+  canEditKpiTabs,
+  canPullKpiScorecard,
   KPI_TX_OPTIONS,
   resolveKpiModuleSyncTarget,
+  resolveOfficialKpiModuleOwner,
   saveKpiSlowMovingPlanForOwnerTx,
 } from '@/lib/kpi-server';
 import { syncSlowMovingPlanToAssessmentTx } from '@/lib/kpi-slow-moving-server';
@@ -14,14 +17,14 @@ export async function POST(req: NextRequest) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr =
-    requirePermission(ctx, 'kpi') ??
-    requirePermission(
-      ctx,
-      'kpi:edit-tabs',
-      'Forbidden: role Anda tidak memiliki izin mengubah rencana Slow Moving'
-    );
+  const permErr = requirePermission(ctx, 'kpi');
   if (permErr) return permErr;
+  if (!canEditKpiTabs(ctx) && !canPullKpiScorecard(ctx)) {
+    return NextResponse.json(
+      { error: 'Forbidden: role Anda tidak memiliki izin mengubah rencana Slow Moving' },
+      { status: 403 }
+    );
+  }
 
   try {
     const body = (await req.json()) as {
@@ -74,12 +77,22 @@ export async function POST(req: NextRequest) {
 
         let syncedAssessment = null;
         if (body.syncToAssessment && linkedAssessmentId) {
-          syncedAssessment = await syncSlowMovingPlanToAssessmentTx(tx, {
-            year: body.year,
-            gudangId,
-            assessmentId: linkedAssessmentId,
-            ownerUsername: owner,
-          });
+          const dataOwnerUsername = canEditKpiTabs(ctx)
+            ? owner
+            : await resolveOfficialKpiModuleOwner(tx, {
+                modelProp: 'kpiSlowMovingRecord',
+                gudangWhere: gudangId > 0 ? { gudangId } : {},
+                year: body.year,
+              });
+          if (dataOwnerUsername) {
+            syncedAssessment = await syncSlowMovingPlanToAssessmentTx(tx, {
+              year: body.year,
+              gudangId,
+              assessmentId: linkedAssessmentId,
+              ownerUsername: dataOwnerUsername,
+              planOwnerUsername: owner,
+            });
+          }
         }
 
         return { syncedAssessment };

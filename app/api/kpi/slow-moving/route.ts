@@ -16,7 +16,9 @@ import {
 } from '@/lib/kpi-slow-moving';
 import {
   buildKpiAssessmentWhere,
+  canEditKpiTabs,
   canManageKpiData,
+  canPullKpiScorecard,
   getKpiSlowMovingPlanForOwner,
   listKpiSlowMovingPlansForOwnerTx,
   resolveKpiModuleQueryScope,
@@ -80,7 +82,7 @@ export async function GET(req: NextRequest) {
     const prevDecWhere = { year: year - 1, month: 12, ...baseRecordWhere };
     const canQueryPlan = scope.isGlobal || gudangId > 0;
 
-    const [currentYearRows, prevDecRows, rawPlanRow] = await Promise.all([
+    const [currentYearRows, prevDecRows, officialPlanRow, selfPlanRow] = await Promise.all([
       prisma.kpiSlowMovingRecord.findMany({
         where: scopeWhere,
         select: {
@@ -106,7 +108,16 @@ export async function GET(req: NextRequest) {
       canQueryPlan
         ? getKpiSlowMovingPlanForOwner(prisma, { owner, year, gudangId })
         : Promise.resolve(null),
+      canQueryPlan && readCtx.isOfficialMode && ctx.username !== owner
+        ? getKpiSlowMovingPlanForOwner(prisma, { owner: ctx.username, year, gudangId })
+        : Promise.resolve(null),
     ]);
+
+    const hasOwnPlanData =
+      selfPlanRow !== null &&
+      (selfPlanRow.monthlyPlanKgJson !== '{}' || selfPlanRow.baselinePrevYearDecKg !== null);
+    const rawPlanRow = hasOwnPlanData ? selfPlanRow : officialPlanRow;
+    const planOwnerForLink = hasOwnPlanData ? ctx.username : owner;
 
     let linkedRule: KpiIndicatorRule | undefined;
     let validLinkedAssessmentId: string | null = null;
@@ -115,7 +126,7 @@ export async function GET(req: NextRequest) {
         where: buildKpiAssessmentWhere(
           ctx,
           { id: rawPlanRow.linkedAssessmentId },
-          owner,
+          planOwnerForLink,
           false
         ),
         select: { id: true, indicatorsJson: true },
@@ -298,6 +309,7 @@ export async function GET(req: NextRequest) {
       page,
       limit,
       canManage: canManageKpiData(ctx),
+      canEditPlan: canEditKpiTabs(ctx) || canPullKpiScorecard(ctx),
       effectiveOwner: owner,
       allowedGudangs: scope.allowedGudangs,
       lockedGudangId:

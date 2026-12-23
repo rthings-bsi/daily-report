@@ -71,7 +71,13 @@ export async function collectAllKpiModulesData(
 
   const [sm, setl, ds, cb, ps, mq] = await Promise.all([
     smOwner
-      ? collectSlowMovingSyncEntries(client, { year, gudangId, ownerUsername: smOwner, indicators })
+      ? collectSlowMovingSyncEntries(client, {
+          year,
+          gudangId,
+          ownerUsername: smOwner,
+          planOwnerUsername: useOfficialDataSource ? owner : undefined,
+          indicators,
+        })
       : Promise.resolve({ entries: [] as KpiMonthlyEntryInput[], planRow: null, skipped: false, hasPlan: false }),
     setlOwner
       ? collectSetlSyncEntries(client, { year, gudangId, ownerUsername: setlOwner, indicators })
@@ -195,12 +201,16 @@ export async function saveAllKpiModuleLinksTx(
     existingSmPlan: KpiStoredSlowMovingPlan | null;
   }
 ): Promise<void> {
+  const ownSmPlan =
+    params.existingSmPlan && params.existingSmPlan.owner === params.owner
+      ? params.existingSmPlan
+      : null;
   await saveKpiSlowMovingPlanForOwnerTx(tx, {
     owner: params.owner,
     year: params.year,
     gudangId: params.gudangId,
-    baselinePrevYearDecKg: params.existingSmPlan?.baselinePrevYearDecKg ?? null,
-    monthlyPlanKgJson: params.existingSmPlan?.monthlyPlanKgJson ?? '{}',
+    baselinePrevYearDecKg: ownSmPlan?.baselinePrevYearDecKg ?? null,
+    monthlyPlanKgJson: ownSmPlan?.monthlyPlanKgJson ?? '{}',
     linkedAssessmentId: params.assessmentId,
     updatedBy: params.updatedBy,
   });

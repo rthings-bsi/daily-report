@@ -93,11 +93,13 @@ interface SlowMovingApiPayload {
   page: number;
   limit: number;
   canManage: boolean;
+  canEditPlan?: boolean;
 }
 
 interface KpiSlowMovingPanelProps {
   assessments: KpiAssessmentDTO[];
   canManage: boolean;
+  canEditPlan?: boolean;
   allowedGudangs?: number[] | null;
   ownerFilter?: string;
   currentUsername?: string;
@@ -108,6 +110,7 @@ interface KpiSlowMovingPanelProps {
 export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
   assessments,
   canManage,
+  canEditPlan = false,
   allowedGudangs = null,
   ownerFilter,
   currentUsername,
@@ -298,8 +301,10 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
     setMonthlyPlanDraftKg(next);
   };
 
+  const effectiveCanEditPlan = canManage || canEditPlan || Boolean(data?.canEditPlan);
+
   const handleSaveAndSync = async (syncToAssessment: boolean) => {
-    if (!canManage) return;
+    if (!effectiveCanEditPlan) return;
     setSavingSync(true);
     try {
       const planKgObj: Record<string, number | null> = {};
@@ -673,7 +678,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                 </p>
               </div>
 
-              {canManage && (
+              {effectiveCanEditPlan && (
                 <div className="flex flex-wrap items-end gap-2.5">
                   <div>
                     <label className="block text-[10px] font-bold uppercase text-[var(--neu-text-muted)] mb-1">
@@ -813,7 +818,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                         )}
                       </td>
                       <td className="px-3 py-1.5 text-right">
-                        {canManage ? (
+                        {effectiveCanEditPlan ? (
                           <input
                             type="number"
                             step="0.01"

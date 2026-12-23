@@ -1441,6 +1441,7 @@ function KpiPageContent() {
               <KpiSlowMovingPanel
                 assessments={assessments}
                 canManage={canEditTabs}
+                canEditPlan={canEditTabs || canPullScorecard}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}

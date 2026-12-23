@@ -23,6 +23,7 @@ export async function collectSlowMovingSyncEntries(
     gudangId: number;
     gudangIds?: number[];
     ownerUsername: string;
+    planOwnerUsername?: string;
     indicators: KpiIndicatorRule[];
     existingPlan?: KpiStoredSlowMovingPlan | null;
   }
@@ -37,14 +38,28 @@ export async function collectSlowMovingSyncEntries(
     return { entries: [], planRow: null, skipped: true, hasPlan: false };
   }
 
-  const planRow =
-    params.existingPlan !== undefined
-      ? params.existingPlan
-      : await getKpiSlowMovingPlanForOwner(client, {
-          owner: params.ownerUsername,
-          year: params.year,
-          gudangId: params.gudangId,
-        });
+  let planRow: KpiStoredSlowMovingPlan | null = null;
+  if (params.existingPlan !== undefined) {
+    planRow = params.existingPlan;
+  } else {
+    if (params.planOwnerUsername && params.planOwnerUsername !== params.ownerUsername) {
+      const selfPlan = await getKpiSlowMovingPlanForOwner(client, {
+        owner: params.planOwnerUsername,
+        year: params.year,
+        gudangId: params.gudangId,
+      });
+      if (selfPlan && selfPlan.monthlyPlanKgJson !== '{}') {
+        planRow = selfPlan;
+      }
+    }
+    if (!planRow) {
+      planRow = await getKpiSlowMovingPlanForOwner(client, {
+        owner: params.ownerUsername,
+        year: params.year,
+        gudangId: params.gudangId,
+      });
+    }
+  }
   if (!planRow) {
     return { entries: [], planRow: null, skipped: false, hasPlan: false };
   }
@@ -147,6 +162,7 @@ export async function syncSlowMovingPlanToAssessmentTx(
     gudangIds?: number[];
     assessmentId: string;
     ownerUsername?: string;
+    planOwnerUsername?: string;
   }
 ): Promise<SerializedKpiAssessment | null> {
   const assessmentRow = await tx.kpiAssessment.findUnique({
@@ -162,6 +178,7 @@ export async function syncSlowMovingPlanToAssessmentTx(
     gudangId: params.gudangId,
     gudangIds: params.gudangIds,
     ownerUsername: owner,
+    planOwnerUsername: params.planOwnerUsername,
     indicators: assessment.indicators,
   });
   if (collected.skipped || !collected.planRow) return null;
