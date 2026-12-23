@@ -44,10 +44,10 @@ export const APP_MODULES: AppPermissionModule[] = [
 export const EDIT_PERMISSIONS: AppEditPermission[] = [
   {
     id: 'kpi:edit-matrix',
-    name: 'Edit Tabel Scorecard KPI',
+    name: 'Input Manual KPI (Indikator Pensil)',
     category: 'Penilaian KPI',
     moduleId: 'kpi',
-    description: 'Ubah nilai sel bulanan (Pembilang/Penyebut/Ach%), Input Manual, Info & TTD, dan hapus scorecard KPI',
+    description: 'Ubah nilai indikator bertanda pensil (Action Item IA & Improvement Initiative); edit penuh, Info & TTD, dan hapus scorecard khusus Admin',
   },
   {
     id: 'kpi:pull-scorecard',

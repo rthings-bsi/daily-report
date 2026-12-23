@@ -1408,6 +1408,7 @@ function KpiPageContent() {
                     <KpiMatrixTable
                       assessment={selectedAssessment}
                       canManage={canEditMatrix}
+                      isAdmin={isAdmin}
                       onUpdated={(updated) => {
                         setAssessments((prev) =>
                           prev.map((a) => (a.id === updated.id ? updated : a))

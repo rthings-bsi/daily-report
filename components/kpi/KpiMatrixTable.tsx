@@ -19,6 +19,7 @@ import {
   KPI_MONTHS,
   KPI_MONTHS_SHORT,
   KPI_TIER_LIST,
+  MANUAL_KPI_INDICATOR_CODES,
   normalizeKpiSignOff,
   type KpiComputedEntry,
   type KpiIndicatorRule,
@@ -35,13 +36,12 @@ import {
   type KpiAssessmentDTO,
 } from './kpi-ui-helpers';
 
-const MANUAL_INDICATOR_CODES = new Set(['action_item_ia', 'improvement_init']);
-
 type MonthScope = 'active' | 'all' | 'h1' | 'h2';
 
 interface KpiMatrixTableProps {
   assessment: KpiAssessmentDTO;
   canManage: boolean;
+  isAdmin?: boolean;
   onUpdated: (updated: KpiAssessmentDTO) => void;
   onDeleted: (id: string) => void;
 }
@@ -59,9 +59,13 @@ interface EditingCellState {
 export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
   assessment,
   canManage,
+  isAdmin = false,
   onUpdated,
   onDeleted,
 }) => {
+  const canFullEdit = isAdmin;
+  const canEditIndicator = (code: string) =>
+    canFullEdit || (canManage && MANUAL_KPI_INDICATOR_CODES.has(code));
   const [monthScope, setMonthScope] = useState<MonthScope>('active');
   const [editingCell, setEditingCell] = useState<EditingCellState | null>(null);
   const [savingCell, setSavingCell] = useState(false);
@@ -134,12 +138,12 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
   }, [assessment.indicators]);
 
   const openCellEditor = (ind: KpiIndicatorRule, month: number) => {
-    if (!canManage) return;
+    if (!canEditIndicator(ind.code)) return;
     const existing = entryMap.get(`${ind.code}:${month}`);
     const hasRaw =
       existing &&
       (existing.numerator !== null || existing.denominator !== null);
-    const defaultToRaw = Boolean(hasRaw || (!existing && MANUAL_INDICATOR_CODES.has(ind.code)));
+    const defaultToRaw = Boolean(hasRaw || (!existing && MANUAL_KPI_INDICATOR_CODES.has(ind.code)));
     setEditingCell({
       indicator: ind,
       month,
@@ -338,7 +342,7 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
             ))}
           </div>
 
-          {canManage ? (
+          {canFullEdit ? (
             <>
               <button
                 type="button"
@@ -369,10 +373,17 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                 <Trash2 size={12} />
               </button>
             </>
+          ) : canManage ? (
+            <span
+              className="neu-chip inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--neu-accent)]"
+              title="Anda hanya dapat mengedit indikator bertanda pensil (Input Manual); edit penuh khusus Admin"
+            >
+              <PenLine size={11} /> Input Manual Saja
+            </span>
           ) : (
             <span
               className="neu-chip inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-[var(--neu-text-muted)]"
-              title="Hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengedit tabel ini"
+              title="Hanya Admin yang dapat mengedit penuh tabel ini"
             >
               <Lock size={11} /> Hanya Admin
             </span>
@@ -380,10 +391,12 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
         </div>
       </div>
 
-      {canManage && (
+      {(canFullEdit || canManage) && (
         <p className="text-[11px] text-[var(--neu-text-muted)] flex items-center gap-1.5 print:hidden">
           <PenLine size={12} className="text-[var(--neu-accent)]" />
-          Tip: Klik sel bulan mana saja pada tabel di bawah untuk input/ubah data mentah (Pembilang/Penyebut) atau Ach% langsung — Poin & Grade otomatis terhitung.
+          {canFullEdit
+            ? 'Tip: Klik sel bulan mana saja pada tabel di bawah untuk input/ubah data mentah (Pembilang/Penyebut) atau Ach% langsung — Poin & Grade otomatis terhitung.'
+            : 'Tip: Role Anda hanya dapat mengedit indikator bertanda pensil (Input Manual).'}
         </p>
       )}
 
@@ -491,8 +504,8 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                       <span className="font-bold text-[var(--neu-text)] leading-snug">
                         {ind.name}
                       </span>
-                      {MANUAL_INDICATOR_CODES.has(ind.code) && (
-                        canManage ? (
+                      {MANUAL_KPI_INDICATOR_CODES.has(ind.code) && (
+                        canEditIndicator(ind.code) ? (
                           <button
                             type="button"
                             onClick={() => {
@@ -541,29 +554,30 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                   {/* Monthly Ach% & Poin cells */}
                   {visibleMonths.map((m) => {
                     const e = entryMap.get(`${ind.code}:${m}`);
+                    const cellEditable = canEditIndicator(ind.code);
                     return (
                       <React.Fragment key={`${ind.code}-${m}`}>
                         <td
-                          onClick={() => openCellEditor(ind, m)}
+                          onClick={cellEditable ? () => openCellEditor(ind, m) : undefined}
                           title={
-                            canManage
+                            cellEditable
                               ? `Klik untuk edit ${KPI_MONTHS[m - 1]} (${ind.name})`
                               : e?.tier ?? undefined
                           }
                           className={cn(
                             'px-1.5 py-2 border-r border-[var(--neu-divider)] text-right font-mono font-semibold whitespace-nowrap',
-                            canManage && 'cursor-pointer hover:ring-1 hover:ring-[var(--neu-accent)] hover:bg-[var(--neu-accent-soft)]',
+                            cellEditable && 'cursor-pointer hover:ring-1 hover:ring-[var(--neu-accent)] hover:bg-[var(--neu-accent-soft)]',
                             e ? tierCellClass(e.tier) : 'text-[var(--neu-text-muted)]'
                           )}
                         >
                           {e ? fmtPctId(e.achievementPct) : '—'}
                         </td>
                         <td
-                          onClick={() => openCellEditor(ind, m)}
+                          onClick={cellEditable ? () => openCellEditor(ind, m) : undefined}
                           title={e?.tier ? `${e.tier} (${e.tierScore})` : undefined}
                           className={cn(
                             'px-1.5 py-2 border-r border-[var(--neu-divider)] text-center font-mono font-extrabold',
-                            canManage && 'cursor-pointer hover:ring-1 hover:ring-[var(--neu-accent)]',
+                            cellEditable && 'cursor-pointer hover:ring-1 hover:ring-[var(--neu-accent)]',
                             e ? tierCellClass(e.tier) : 'text-[var(--neu-text-muted)]'
                           )}
                         >

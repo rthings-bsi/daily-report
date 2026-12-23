@@ -4,6 +4,7 @@ import { ApiError, requirePermission, requireUserContext, respondError } from '@
 import {
   computeAssessmentSummary,
   evaluateKpiEntry,
+  MANUAL_KPI_INDICATOR_CODES,
   type KpiComputedEntry,
   type KpiMonthlyEntryInput,
   type KpiSignOffConfig,
@@ -51,7 +52,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     requirePermission(
       ctx,
       'kpi:edit-matrix',
-      'Forbidden: hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengubah tabel ini'
+      'Forbidden: hanya Admin atau role dengan izin Input Manual KPI yang dapat mengubah indikator ini'
     );
   if (permErr) return permErr;
 
@@ -78,6 +79,37 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       entries?: KpiMonthlyEntryInput[];
       recalculateWithTemplateId?: string;
     };
+
+    if (!ctx.isAdmin) {
+      const hasMetaChange =
+        body.recalculateWithTemplateId !== undefined ||
+        body.employeeName !== undefined ||
+        body.absentNo !== undefined ||
+        body.jabatan !== undefined ||
+        body.division !== undefined ||
+        body.department !== undefined ||
+        body.periode !== undefined ||
+        body.formNo !== undefined ||
+        body.revision !== undefined ||
+        body.signOff !== undefined;
+      if (hasMetaChange) {
+        throw new ApiError(
+          403,
+          'Forbidden: hanya Admin yang dapat mengubah Info & TTD atau template scorecard'
+        );
+      }
+      if (Array.isArray(body.entries)) {
+        const forbiddenEntry = body.entries.find(
+          (patch) => !MANUAL_KPI_INDICATOR_CODES.has(patch.indicatorCode)
+        );
+        if (forbiddenEntry) {
+          throw new ApiError(
+            403,
+            'Forbidden: hanya Admin yang dapat mengedit indikator otomatis — role Anda hanya dapat mengisi indikator Input Manual'
+          );
+        }
+      }
+    }
 
     let indicators = existing.indicators;
     let gradeScale = existing.gradeScale;
@@ -200,14 +232,14 @@ export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   const ctx = await requireUserContext();
   if (ctx instanceof NextResponse) return ctx;
 
-  const permErr =
-    requirePermission(ctx, 'kpi') ??
-    requirePermission(
-      ctx,
-      'kpi:edit-matrix',
-      'Forbidden: hanya Admin atau role dengan izin Edit Tabel Scorecard KPI yang dapat mengubah tabel ini'
-    );
+  const permErr = requirePermission(ctx, 'kpi');
   if (permErr) return permErr;
+  if (!ctx.isAdmin) {
+    return NextResponse.json(
+      { error: 'Forbidden: hanya Admin yang dapat menghapus scorecard KPI' },
+      { status: 403 }
+    );
+  }
 
   try {
     const { id } = await params;

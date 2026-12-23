@@ -124,6 +124,8 @@ export interface KpiIndicatorAggregate {
   filledMonths: number;
 }
 
+export const MANUAL_KPI_INDICATOR_CODES = new Set(['action_item_ia', 'improvement_init']);
+
 export const DEFAULT_KPI_GRADE_SCALE: KpiGradeThreshold[] = [
   { min: 85, grade: 'A' },
   { min: 80, grade: 'B+' },
