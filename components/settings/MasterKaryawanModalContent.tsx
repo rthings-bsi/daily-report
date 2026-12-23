@@ -13,11 +13,16 @@ import {
   Search,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   Warehouse,
   X,
 } from 'lucide-react';
 import { GUDANG_LIST } from '@/lib/gudang';
+import {
+  DEFAULT_SUPERVISOR_SIGN_TITLE,
+  type AreaSupervisorMap,
+} from '@/lib/kpi-area-supervisors';
 import {
   ACTUAL_WAREHOUSE_AREAS,
   compareEmployeeAreas,
@@ -130,6 +135,12 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
   const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [uploadPreview, setUploadPreview] = useState<UploadPreviewResponse | null>(null);
 
+  // Per-area Supervisor (WAREHOUSE SECT. HEAD) mapping state
+  const [supervisorOpen, setSupervisorOpen] = useState(false);
+  const [supervisorDraft, setSupervisorDraft] = useState<AreaSupervisorMap>({});
+  const [supervisorLoading, setSupervisorLoading] = useState(false);
+  const [supervisorSaving, setSupervisorSaving] = useState(false);
+
   const defaultTemplate = useMemo(
     () => templates.find((t) => t.isDefault) ?? templates[0] ?? null,
     [templates]
@@ -170,6 +181,59 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
   useEffect(() => {
     void fetchEmployees();
   }, [fetchEmployees]);
+
+  const toggleSupervisorPanel = async () => {
+    const next = !supervisorOpen;
+    setSupervisorOpen(next);
+    if (!next) return;
+    setUploadOpen(false);
+    setFormOpen(false);
+    setSupervisorLoading(true);
+    try {
+      const res = await fetch('/api/kpi/area-supervisors', { cache: 'no-store' });
+      const data = await parseApiJson<{ supervisors?: AreaSupervisorMap; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat Supervisor Area');
+      setSupervisorDraft(data.supervisors ?? {});
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat Supervisor Area');
+    } finally {
+      setSupervisorLoading(false);
+    }
+  };
+
+  const handleSaveSupervisors = async () => {
+    setSupervisorSaving(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/kpi/area-supervisors', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ supervisors: supervisorDraft }),
+      });
+      const data = await parseApiJson<{ supervisors?: AreaSupervisorMap; error?: string }>(res);
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan Supervisor Area');
+      setSupervisorDraft(data.supervisors ?? {});
+      setSupervisorOpen(false);
+      showToast('Supervisor per area berhasil disimpan.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan Supervisor Area');
+    } finally {
+      setSupervisorSaving(false);
+    }
+  };
+
+  const updateSupervisorField = (area: string, field: 'name' | 'title', value: string) => {
+    setSupervisorDraft((prev) => {
+      const cur = prev[area] ?? { name: '', title: DEFAULT_SUPERVISOR_SIGN_TITLE };
+      return {
+        ...prev,
+        [area]: {
+          ...cur,
+          [field]: value,
+        },
+      };
+    });
+  };
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -644,6 +708,19 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
                 </button>
                 <button
                   type="button"
+                  onClick={toggleSupervisorPanel}
+                  title="Atur Supervisor (WAREHOUSE SECT. HEAD) per area/gudang"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                    supervisorOpen
+                      ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                      : 'text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
+                  }`}
+                >
+                  <UserCheck size={11.5} />
+                  <span className="hidden sm:inline">Supervisor</span>
+                </button>
+                <button
+                  type="button"
                   onClick={toggleUploadPanel}
                   title="Upload massal dari file Excel atau CSV"
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
@@ -667,6 +744,98 @@ export const MasterKaryawanModalContent: React.FC<MasterKaryawanModalContentProp
             </div>
           )}
         </div>
+
+        {/* Contextual Supervisor per Area Panel */}
+        {canManage && supervisorOpen && (
+          <div className="p-4 rounded-2xl bg-[var(--neu-surface)] border border-[var(--neu-divider)] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-extrabold text-[var(--neu-text)]">
+                  Supervisor / Section Head per Area
+                </h4>
+                <p className="text-[11px] text-[var(--neu-text-muted)]">
+                  Otomatis mengisi kolom TTD &ldquo;Dibuat Oleh&rdquo; (WAREHOUSE SECT. HEAD) saat membuat scorecard KPI baru.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSupervisorOpen(false)}
+                aria-label="Tutup panel Supervisor"
+                className="p-1.5 rounded-lg text-[var(--neu-text-muted)] hover:text-[var(--neu-text)] cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {supervisorLoading ? (
+              <div className="py-4 flex items-center justify-center gap-2 text-xs text-[var(--neu-text-muted)]">
+                <Loader2 size={14} className="animate-spin text-[var(--neu-accent)]" />
+                Memuat daftar supervisor...
+              </div>
+            ) : (
+              <>
+                <datalist id="kpi-supervisor-employee-options">
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.name} />
+                  ))}
+                </datalist>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto pr-1">
+                  {ACTUAL_WAREHOUSE_AREAS.map((opt) => {
+                    const entry = supervisorDraft[opt.value] ?? {
+                      name: '',
+                      title: DEFAULT_SUPERVISOR_SIGN_TITLE,
+                    };
+                    return (
+                      <div
+                        key={opt.value}
+                        className="p-2.5 rounded-xl neu-inset-sm space-y-1.5"
+                      >
+                        <div className="text-[11px] font-extrabold text-[var(--neu-text)]">
+                          {opt.label}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-1.5">
+                          <input
+                            type="text"
+                            list="kpi-supervisor-employee-options"
+                            value={entry.name}
+                            onChange={(e) => updateSupervisorField(opt.value, 'name', e.target.value)}
+                            placeholder="Nama Supervisor (kosong = default template)"
+                            className="sm:col-span-7 neu-input h-8 px-2.5 rounded-lg text-xs font-semibold"
+                          />
+                          <input
+                            type="text"
+                            value={entry.title}
+                            onChange={(e) => updateSupervisorField(opt.value, 'title', e.target.value)}
+                            placeholder={DEFAULT_SUPERVISOR_SIGN_TITLE}
+                            className="sm:col-span-5 neu-input h-8 px-2.5 rounded-lg text-[10.5px] font-semibold uppercase"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSupervisorOpen(false)}
+                    className="neu-btn h-8 px-3 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={supervisorSaving}
+                    onClick={handleSaveSupervisors}
+                    className="neu-btn-primary h-8 px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {supervisorSaving && <Loader2 size={12} className="animate-spin" />}
+                    Simpan Supervisor
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Contextual Bulk Action Bar (appears only when rows are checked) */}
         {canManage && selectedIds.length > 0 && (

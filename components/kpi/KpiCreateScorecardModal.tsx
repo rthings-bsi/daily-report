@@ -4,6 +4,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Award, CheckCircle2, Loader2, Users, X } from 'lucide-react';
 import { GUDANG_LIST } from '@/lib/gudang';
+import {
+  resolveAreaSupervisor,
+  type AreaSupervisorMap,
+} from '@/lib/kpi-area-supervisors';
 import { compareEmployeeAreas } from '@/lib/warehouse-areas';
 import { parseApiJson, type KpiEmployeeDTO, type KpiTemplateDTO } from './kpi-ui-helpers';
 
@@ -55,6 +59,8 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
   }, [open, isScoped, allowedGudangs, gudangId]);
 
   const [masterEmployees, setMasterEmployees] = useState<KpiEmployeeDTO[]>([]);
+  const [areaSupervisors, setAreaSupervisors] = useState<AreaSupervisorMap>({});
+  const [selectedArea, setSelectedArea] = useState<string>('');
   const [masterGudangFilter, setMasterGudangFilter] = useState<string>('all');
   const [selectedMasterId, setSelectedMasterId] = useState<string>('');
   const [loadingMaster, setLoadingMaster] = useState(false);
@@ -66,18 +72,26 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
     if (!open) return;
     let active = true;
     setLoadingMaster(true);
-    fetch('/api/kpi/employees?activeOnly=true', { cache: 'no-store' })
-      .then((res) => parseApiJson<{ employees?: KpiEmployeeDTO[] }>(res))
-      .then((data) => {
-        if (!active) return;
-        setMasterEmployees(data.employees ?? []);
-      })
-      .catch(() => {
-        /* ignore optional master list fetch error */
-      })
-      .finally(() => {
-        if (active) setLoadingMaster(false);
-      });
+    Promise.all([
+      fetch('/api/kpi/employees?activeOnly=true', { cache: 'no-store' })
+        .then((res) => parseApiJson<{ employees?: KpiEmployeeDTO[] }>(res))
+        .then((data) => {
+          if (active) setMasterEmployees(data.employees ?? []);
+        })
+        .catch(() => {
+          /* ignore optional master list fetch error */
+        }),
+      fetch('/api/kpi/area-supervisors', { cache: 'no-store' })
+        .then((res) => parseApiJson<{ supervisors?: AreaSupervisorMap }>(res))
+        .then((data) => {
+          if (active && data.supervisors) setAreaSupervisors(data.supervisors);
+        })
+        .catch(() => {
+          /* ignore optional supervisor mapping error */
+        }),
+    ]).finally(() => {
+      if (active) setLoadingMaster(false);
+    });
     return () => {
       active = false;
     };
@@ -99,12 +113,16 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
   const handleSelectMasterEmployee = (empId: string) => {
     setSelectedMasterId(empId);
     const emp = masterEmployees.find((e) => e.id === empId);
-    if (!emp) return;
+    if (!emp) {
+      setSelectedArea('');
+      return;
+    }
     setEmployeeName(emp.name);
     setAbsentNo(emp.absentNo);
     setJabatan(emp.jabatan);
     setDivision(emp.division);
     setDepartment(emp.department);
+    setSelectedArea(emp.area || '');
     const matchedGudang = isMergerScope
       ? 0
       : (emp.gudangIds.find((id) => !isScoped || allowedGudangs.includes(id)) ??
@@ -114,6 +132,17 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
       setTemplateId(emp.defaultTemplateId);
     }
   };
+
+  const resolvedTemplate = templates.find((t) => t.id === templateId) ?? defaultTpl;
+  const previewSupervisor = useMemo(
+    () =>
+      resolveAreaSupervisor(areaSupervisors, {
+        area: selectedArea,
+        gudangId: gudangId > 0 ? gudangId : null,
+        gudangIds: isMergerScope && gudangId === 0 ? allowedGudangs : null,
+      }),
+    [areaSupervisors, selectedArea, gudangId, isMergerScope, allowedGudangs]
+  );
 
   if (!open) return null;
 
@@ -136,6 +165,7 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
           jabatan: jabatan.trim(),
           division: division.trim(),
           department: department.trim(),
+          area: selectedArea || undefined,
           gudangId: gudangId > 0 ? gudangId : null,
           templateId: templateId || defaultTpl?.id,
           autoPullModules,
@@ -145,6 +175,8 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
       if (!res.ok) throw new Error(data.error || 'Gagal membuat scorecard');
       setEmployeeName('');
       setAbsentNo('');
+      setSelectedArea('');
+      setSelectedMasterId('');
       onCreated(data.id as string);
       onClose();
     } catch (err) {
@@ -345,7 +377,10 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
                 <select
                   value={gudangId}
                   disabled={isScoped && scopedGudangList.length <= 1}
-                  onChange={(e) => setGudangId(Number(e.target.value))}
+                  onChange={(e) => {
+                    setGudangId(Number(e.target.value));
+                    if (!selectedMasterId) setSelectedArea('');
+                  }}
                   className="neu-input w-full min-w-0 h-9 px-3 rounded-xl font-bold truncate cursor-pointer disabled:opacity-80"
                 >
                   {!isScoped && <option value={0}>Semua Gudang (Total Dept)</option>}
@@ -381,6 +416,18 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="px-3 py-2 rounded-xl neu-inset-sm flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-[var(--neu-text-muted)]">
+                {previewSupervisor?.title || resolvedTemplate?.signOff?.dibuat?.title || 'WAREHOUSE SECT. HEAD'} (Dibuat Oleh)
+              </span>
+              <span className="font-extrabold text-[var(--neu-text)]">
+                {previewSupervisor?.name || resolvedTemplate?.signOff?.dibuat?.name || '—'}
+                {!previewSupervisor && (
+                  <span className="ml-1.5 text-[10px] font-semibold text-[var(--neu-text-muted)]">(default template)</span>
+                )}
+              </span>
             </div>
           </div>
 

@@ -3,6 +3,11 @@ import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
 import { DEFAULT_KPI_SIGNOFF } from '@/lib/kpi';
 import {
+  KPI_AREA_SUPERVISORS_SETTING_KEY,
+  normalizeAreaSupervisorMap,
+  resolveAreaSupervisor,
+} from '@/lib/kpi-area-supervisors';
+import {
   buildKpiAssessmentWhere,
   canEditKpiMatrix,
   canEditKpiTabs,
@@ -136,6 +141,7 @@ export async function POST(req: NextRequest) {
       division?: string;
       department?: string;
       jabatan?: string;
+      area?: string;
       gudangId?: number | null;
       templateId?: string;
       autoPullModules?: boolean;
@@ -172,8 +178,40 @@ export async function POST(req: NextRequest) {
       ? body.autoPullModules !== false && canAutoPullScope
       : canAutoPullScope;
 
+    let resolvedArea = body.area?.trim() || '';
+    if (!resolvedArea && gudangScope === null && !moduleGudangIds?.length) {
+      const empMatch = await prisma.kpiEmployee.findFirst({
+        where: body.absentNo?.trim()
+          ? { absentNo: body.absentNo.trim() }
+          : { name: employeeName },
+        select: { area: true },
+      });
+      if (empMatch?.area) resolvedArea = empMatch.area;
+    }
+
+    const supSetting = await prisma.systemSetting.findUnique({
+      where: { key: KPI_AREA_SUPERVISORS_SETTING_KEY },
+    });
+    const supMap = normalizeAreaSupervisorMap(
+      supSetting?.value ? JSON.parse(supSetting.value) : {}
+    );
+    const areaSupervisor = resolveAreaSupervisor(supMap, {
+      area: resolvedArea,
+      gudangId: gudangScope,
+      gudangIds: moduleGudangIds,
+    });
+
     const signOff = {
       ...tpl.signOff,
+      ...(areaSupervisor
+        ? {
+            dibuat: {
+              label: tpl.signOff.dibuat?.label || DEFAULT_KPI_SIGNOFF.dibuat.label,
+              name: areaSupervisor.name,
+              title: areaSupervisor.title || DEFAULT_KPI_SIGNOFF.dibuat.title,
+            },
+          }
+        : {}),
       diterima: {
         ...DEFAULT_KPI_SIGNOFF.diterima,
         name: employeeName,
