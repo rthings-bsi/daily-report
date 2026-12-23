@@ -17,6 +17,7 @@ import {
   buildKpiAssessmentWhere,
   canManageKpiData,
   getKpiModuleLinkForOwner,
+  invalidateKpiCaches,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
@@ -77,40 +78,26 @@ export async function GET(req: NextRequest) {
     const scopeWhere = { year, ...baseRecordWhere };
     const canQueryLink = scope.isGlobal || gudangId > 0;
 
-    const [allMonthGroups, validMonthGroups, rawLinkRow, gudangAllGroups, gudangValidGroups] =
-      await Promise.all([
-        prisma.kpiSetlRecord.groupBy({
-          by: ['month'],
-          where: scopeWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiSetlRecord.groupBy({
-          by: ['month'],
-          where: { ...scopeWhere, isValid: true },
-          _count: { id: true },
-        }),
-        canQueryLink
-          ? getKpiModuleLinkForOwner(prisma, {
-              owner,
-              moduleKey: 'setl_timeliness',
-              year,
-              gudangId,
-            })
-          : Promise.resolve(null),
-        prisma.kpiSetlRecord.groupBy({
-          by: ['gudangId'],
-          where: monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiSetlRecord.groupBy({
-          by: ['gudangId'],
-          where:
-            monthParam >= 1 && monthParam <= 12
-              ? { ...scopeWhere, month: monthParam, isValid: true }
-              : { ...scopeWhere, isValid: true },
-          _count: { id: true },
-        }),
-      ]);
+    const [monthGroups, rawLinkRow, gudangGroups] = await Promise.all([
+      prisma.kpiSetlRecord.groupBy({
+        by: ['month', 'isValid'],
+        where: scopeWhere,
+        _count: { id: true },
+      }),
+      canQueryLink
+        ? getKpiModuleLinkForOwner(prisma, {
+            owner,
+            moduleKey: 'setl_timeliness',
+            year,
+            gudangId,
+          })
+        : Promise.resolve(null),
+      prisma.kpiSetlRecord.groupBy({
+        by: ['gudangId', 'isValid'],
+        where: monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere,
+        _count: { id: true },
+      }),
+    ]);
 
     let linkedRule: KpiIndicatorRule | undefined;
     let validLinkedAssessmentId: string | null = null;
@@ -137,38 +124,40 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const validByMonth = new Map<number, number>();
-    for (const vg of validMonthGroups) {
-      validByMonth.set(vg.month, vg._count.id);
+    const monthTotals = new Map<number, { total: number; valid: number }>();
+    for (const g of monthGroups) {
+      const cur = monthTotals.get(g.month) ?? { total: 0, valid: 0 };
+      cur.total += g._count.id;
+      if (g.isValid) cur.valid += g._count.id;
+      monthTotals.set(g.month, cur);
     }
 
-    const monthlyInputs: SetlMonthlyInput[] = allMonthGroups.map((mg) => {
-      const totalCount = mg._count.id;
-      const validCount = validByMonth.get(mg.month) ?? 0;
-      return {
-        month: mg.month,
-        hasData: true,
-        totalCount,
-        validCount,
-        invalidCount: Math.max(0, totalCount - validCount),
-      };
-    });
+    const monthlyInputs: SetlMonthlyInput[] = Array.from(monthTotals.entries()).map(([month, v]) => ({
+      month,
+      hasData: true,
+      totalCount: v.total,
+      validCount: v.valid,
+      invalidCount: Math.max(0, v.total - v.valid),
+    }));
 
     const { months: monthlyMetrics, summary } = computeSetlMonthlyMetrics({
       monthlyTotals: monthlyInputs,
       indicatorRule: linkedRule,
     });
 
-    const validByGudang = new Map<number, number>();
-    for (const gv of gudangValidGroups) {
-      validByGudang.set(gv.gudangId ?? 0, gv._count.id);
+    const gudangTotals = new Map<number, { gudangId: number | null; total: number; valid: number }>();
+    for (const g of gudangGroups) {
+      const gKey = g.gudangId ?? 0;
+      const cur = gudangTotals.get(gKey) ?? { gudangId: g.gudangId, total: 0, valid: 0 };
+      cur.total += g._count.id;
+      if (g.isValid) cur.valid += g._count.id;
+      gudangTotals.set(gKey, cur);
     }
 
-    const gudangBreakdown = gudangAllGroups
+    const gudangBreakdown = Array.from(gudangTotals.values())
       .map((ga) => {
-        const gKey = ga.gudangId ?? 0;
-        const totalCount = ga._count.id;
-        const validCount = validByGudang.get(gKey) ?? 0;
+        const totalCount = ga.total;
+        const validCount = ga.valid;
         const invalidCount = Math.max(0, totalCount - validCount);
         const gInfo = ga.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ga.gudangId) : null;
         return {
@@ -288,6 +277,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiSetlRecord.deleteMany({ where });
+    invalidateKpiCaches();
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);

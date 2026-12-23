@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
       throw new ApiError(400, 'Tahun wajib valid');
     }
 
-    const { gudangId, linkedAssessmentId, owner } = await resolveKpiModuleSyncTarget(
+    const { gudangId, gudangIds, linkedAssessmentId, owner } = await resolveKpiModuleSyncTarget(
       ctx,
       body.gudangId,
       body.linkedAssessmentId,
@@ -77,17 +77,24 @@ export async function POST(req: NextRequest) {
 
         let syncedAssessment = null;
         if (body.syncToAssessment && linkedAssessmentId) {
+          const gudangWhere =
+            gudangId > 0
+              ? { gudangId }
+              : gudangIds && gudangIds.length > 0
+                ? { gudangId: { in: gudangIds } }
+                : {};
           const dataOwnerUsername = canEditKpiTabs(ctx)
             ? owner
             : await resolveOfficialKpiModuleOwner(tx, {
                 modelProp: 'kpiSlowMovingRecord',
-                gudangWhere: gudangId > 0 ? { gudangId } : {},
+                gudangWhere,
                 year: body.year,
               });
           if (dataOwnerUsername) {
             syncedAssessment = await syncSlowMovingPlanToAssessmentTx(tx, {
               year: body.year,
               gudangId,
+              gudangIds,
               assessmentId: linkedAssessmentId,
               ownerUsername: dataOwnerUsername,
               planOwnerUsername: owner,

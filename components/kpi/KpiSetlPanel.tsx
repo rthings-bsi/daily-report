@@ -85,6 +85,7 @@ interface SetlApiPayload {
 interface KpiSetlPanelProps {
   assessments: KpiAssessmentDTO[];
   canManage: boolean;
+  isAdmin?: boolean;
   allowedGudangs?: number[] | null;
   ownerFilter?: string;
   currentUsername?: string;
@@ -95,6 +96,7 @@ interface KpiSetlPanelProps {
 export const KpiSetlPanel: React.FC<KpiSetlPanelProps> = ({
   assessments,
   canManage,
+  isAdmin = false,
   allowedGudangs = null,
   ownerFilter,
   currentUsername,
@@ -122,6 +124,30 @@ export const KpiSetlPanel: React.FC<KpiSetlPanelProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | 'valid' | 'invalid'>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  const handleExportCsv = () => {
+    if (!isAdmin) return;
+    setExportingCsv(true);
+    try {
+      const qs = new URLSearchParams({
+        year: String(year),
+        gudangId: String(activeGudangId),
+        status: statusFilter,
+      });
+      if (detailMonth >= 1 && detailMonth <= 12) qs.set('month', String(detailMonth));
+      if (search.trim()) qs.set('search', search.trim());
+      if (ownerFilter && ownerFilter !== '__all__') qs.set('owner', ownerFilter);
+      const a = document.createElement('a');
+      a.href = `/api/kpi/setl/export?${qs.toString()}`;
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } finally {
+      setTimeout(() => setExportingCsv(false), 1200);
+    }
+  };
 
   const [data, setData] = useState<SetlApiPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -758,6 +784,23 @@ export const KpiSetlPanel: React.FC<KpiSetlPanelProps> = ({
                       className="neu-input h-8 pl-7 pr-2.5 rounded-xl text-[11px] w-44"
                     />
                   </div>
+
+                  {isAdmin && (data?.totalRecords ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      disabled={exportingCsv}
+                      onClick={handleExportCsv}
+                      title="Export seluruh data SETL sesuai filter aktif (Khusus Admin)"
+                      className="h-8 px-3 rounded-xl text-[11px] font-bold neu-btn text-[var(--neu-accent)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {exportingCsv ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Download size={12} />
+                      )}
+                      Export CSV
+                    </button>
+                  )}
                 </div>
               </div>
 

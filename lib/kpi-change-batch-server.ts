@@ -40,40 +40,34 @@ export async function collectChangeBatchSyncEntries(
     params.ownerUsername
   );
 
-  const [allMonthGroups, errMonthGroups, gradeMonthGroups] = await Promise.all([
-    client.kpiChangeBatchRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-    }),
-    client.kpiChangeBatchRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, isChangeBatch: true },
-      _count: { id: true },
-    }),
-    client.kpiChangeBatchRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, changeType: 'change_grade' },
-      _count: { id: true },
-    }),
-  ]);
+  const grouped = await client.kpiChangeBatchRecord.groupBy({
+    by: ['month', 'isChangeBatch', 'changeType'],
+    where: scopeWhere,
+    _count: { id: true },
+  });
 
-  const errByMonth = new Map<number, number>();
-  for (const eg of errMonthGroups) errByMonth.set(eg.month, eg._count.id);
-  const gradeByMonth = new Map<number, number>();
-  for (const gg of gradeMonthGroups) gradeByMonth.set(gg.month, gg._count.id);
+  const byMonth = new Map<number, { total: number; err: number; grade: number }>();
+  for (const g of grouped) {
+    const cur = byMonth.get(g.month) ?? { total: 0, err: 0, grade: 0 };
+    cur.total += g._count.id;
+    if (g.isChangeBatch) cur.err += g._count.id;
+    if (g.changeType === 'change_grade') cur.grade += g._count.id;
+    byMonth.set(g.month, cur);
+  }
 
   let totalRecords = 0;
-  const monthlyInputs: ChangeBatchMonthlyInput[] = allMonthGroups.map((mg) => {
-    totalRecords += mg._count.id;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount: mg._count.id,
-      changeBatchCount: errByMonth.get(mg.month) ?? 0,
-      changeGradeCount: gradeByMonth.get(mg.month) ?? 0,
-    };
-  });
+  const monthlyInputs: ChangeBatchMonthlyInput[] = Array.from(byMonth.entries()).map(
+    ([month, v]) => {
+      totalRecords += v.total;
+      return {
+        month,
+        hasData: true,
+        totalCount: v.total,
+        changeBatchCount: v.err,
+        changeGradeCount: v.grade,
+      };
+    }
+  );
 
   const { months } = computeChangeBatchMonthlyMetrics({
     monthlyTotals: monthlyInputs,

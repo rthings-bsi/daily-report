@@ -19,6 +19,7 @@ import {
   canManageKpiData,
   canManageKpiMaster,
   getKpiModuleLinkForOwner,
+  invalidateKpiCaches,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
@@ -84,25 +85,12 @@ export async function GET(req: NextRequest) {
       monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere;
     const canQueryLink = scope.isGlobal || gudangId > 0;
 
-    const [
-      allMonthGroups,
-      onTimeMonthGroups,
-      rawLinkRow,
-      gudangAllGroups,
-      gudangOnTimeGroups,
-      machineAllGroups,
-      machineDownGroups,
-    ] = await Promise.all([
+    const [monthGroups, rawLinkRow, gudangGroups, machineGroups] = await Promise.all([
       prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['month'],
+        by: ['month', 'isOnTime'],
         where: scopeWhere,
         _count: { id: true },
         _sum: { tungguBahan: true },
-      }),
-      prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, isOnTime: true },
-        _count: { id: true },
       }),
       canQueryLink
         ? getKpiModuleLinkForOwner(prisma, {
@@ -113,26 +101,16 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(null),
       prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['gudangId'],
+        by: ['gudangId', 'isOnTime'],
         where: breakdownWhere,
         _count: { id: true },
         _sum: { tungguBahan: true },
       }),
       prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['gudangId'],
-        where: { ...breakdownWhere, isOnTime: true },
-        _count: { id: true },
-      }),
-      prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['machineCode', 'area', 'gudangId'],
+        by: ['machineCode', 'area', 'gudangId', 'isOnTime'],
         where: breakdownWhere,
         _count: { id: true },
         _sum: { tungguBahan: true },
-      }),
-      prisma.kpiDowntimeSupplyRecord.groupBy({
-        by: ['machineCode'],
-        where: { ...breakdownWhere, isOnTime: false },
-        _count: { id: true },
       }),
     ]);
 
@@ -161,41 +139,55 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const onTimeByMonth = new Map<number, number>();
-    for (const og of onTimeMonthGroups) {
-      onTimeByMonth.set(og.month, og._count.id);
+    const monthTotals = new Map<number, { total: number; onTime: number; minutes: number }>();
+    for (const g of monthGroups) {
+      const cur = monthTotals.get(g.month) ?? { total: 0, onTime: 0, minutes: 0 };
+      cur.total += g._count.id;
+      if (g.isOnTime) cur.onTime += g._count.id;
+      cur.minutes += g._sum.tungguBahan ?? 0;
+      monthTotals.set(g.month, cur);
     }
 
-    const monthlyInputs: DowntimeSupplyMonthlyInput[] = allMonthGroups.map((mg) => {
-      const totalCount = mg._count.id;
-      const onTimeCount = onTimeByMonth.get(mg.month) ?? 0;
-      return {
-        month: mg.month,
+    const monthlyInputs: DowntimeSupplyMonthlyInput[] = Array.from(monthTotals.entries()).map(
+      ([month, v]) => ({
+        month,
         hasData: true,
-        totalCount,
-        onTimeCount,
-        downtimeCount: Math.max(0, totalCount - onTimeCount),
-        totalDowntimeMinutes: mg._sum.tungguBahan ?? 0,
-      };
-    });
+        totalCount: v.total,
+        onTimeCount: v.onTime,
+        downtimeCount: Math.max(0, v.total - v.onTime),
+        totalDowntimeMinutes: v.minutes,
+      })
+    );
 
     const { months: monthlyMetrics, summary } = computeDowntimeSupplyMonthlyMetrics({
       monthlyTotals: monthlyInputs,
       indicatorRule: linkedRule,
     });
 
-    const onTimeByGudang = new Map<number, number>();
-    for (const go of gudangOnTimeGroups) {
-      onTimeByGudang.set(go.gudangId ?? 0, go._count.id);
+    const gudangTotals = new Map<
+      number,
+      { gudangId: number | null; total: number; onTime: number; minutes: number }
+    >();
+    for (const g of gudangGroups) {
+      const gKey = g.gudangId ?? 0;
+      const cur = gudangTotals.get(gKey) ?? {
+        gudangId: g.gudangId,
+        total: 0,
+        onTime: 0,
+        minutes: 0,
+      };
+      cur.total += g._count.id;
+      if (g.isOnTime) cur.onTime += g._count.id;
+      cur.minutes += g._sum.tungguBahan ?? 0;
+      gudangTotals.set(gKey, cur);
     }
 
-    const gudangBreakdown = gudangAllGroups
+    const gudangBreakdown = Array.from(gudangTotals.values())
       .map((ga) => {
-        const gKey = ga.gudangId ?? 0;
-        const totalCount = ga._count.id;
-        const onTimeCount = onTimeByGudang.get(gKey) ?? 0;
+        const totalCount = ga.total;
+        const onTimeCount = ga.onTime;
         const downtimeCount = Math.max(0, totalCount - onTimeCount);
-        const totalMinutes = roundTo(ga._sum.tungguBahan ?? 0, 2);
+        const totalMinutes = roundTo(ga.minutes, 2);
         const gInfo = ga.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ga.gudangId) : null;
         return {
           gudangId: ga.gudangId,
@@ -211,16 +203,33 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => (a.gudangId ?? 999) - (b.gudangId ?? 999));
 
     const downCountByMachine = new Map<string, number>();
-    for (const md of machineDownGroups) {
-      downCountByMachine.set(
-        md.machineCode,
-        (downCountByMachine.get(md.machineCode) ?? 0) + md._count.id
-      );
+    const machineTotals = new Map<
+      string,
+      { machineCode: string; area: string; gudangId: number | null; total: number; minutes: number }
+    >();
+    for (const mg of machineGroups) {
+      const key = `${mg.machineCode}\0${mg.area}\0${mg.gudangId ?? ''}`;
+      const cur = machineTotals.get(key) ?? {
+        machineCode: mg.machineCode,
+        area: mg.area,
+        gudangId: mg.gudangId,
+        total: 0,
+        minutes: 0,
+      };
+      cur.total += mg._count.id;
+      cur.minutes += mg._sum.tungguBahan ?? 0;
+      machineTotals.set(key, cur);
+      if (!mg.isOnTime) {
+        downCountByMachine.set(
+          mg.machineCode,
+          (downCountByMachine.get(mg.machineCode) ?? 0) + mg._count.id
+        );
+      }
     }
 
-    const machineBreakdown = machineAllGroups
+    const machineBreakdown = Array.from(machineTotals.values())
       .map((ma) => {
-        const totalCount = ma._count.id;
+        const totalCount = ma.total;
         const downtimeCount = downCountByMachine.get(ma.machineCode) ?? 0;
         const onTimeCount = Math.max(0, totalCount - downtimeCount);
         const gInfo = ma.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ma.gudangId) : null;
@@ -232,7 +241,7 @@ export async function GET(req: NextRequest) {
           totalCount,
           onTimeCount,
           downtimeCount,
-          totalDowntimeMinutes: roundTo(ma._sum.tungguBahan ?? 0, 2),
+          totalDowntimeMinutes: roundTo(ma.minutes, 2),
           achPct: totalCount > 0 ? roundTo((onTimeCount / totalCount) * 100, 2) : 0,
         };
       })
@@ -354,6 +363,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiDowntimeSupplyRecord.deleteMany({ where });
+    invalidateKpiCaches();
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);

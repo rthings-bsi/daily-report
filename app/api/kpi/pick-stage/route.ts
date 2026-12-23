@@ -20,6 +20,7 @@ import {
   canManageKpiData,
   canManageKpiMaster,
   getKpiModuleLinkForOwner,
+  invalidateKpiCaches,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
@@ -65,18 +66,13 @@ export async function GET(req: NextRequest) {
     const gudangId = scope.effectiveGudangId;
     const yearScopeWhere = { ...scope.gudangWhere, ...readCtx.yearWhereOwner };
 
-    const [yearGroups, pickingSlocs, detectedSlocRows] = await Promise.all([
+    const [yearGroups, pickingSlocs] = await Promise.all([
       prisma.kpiPickStageRecord.groupBy({
         by: ['year'],
         where: yearScopeWhere,
         orderBy: { year: 'desc' },
       }),
       getPickingSlocs(),
-      prisma.kpiPickStageRecord.findMany({
-        where: { sloc: { not: '' }, ...yearScopeWhere },
-        select: { sloc: true },
-        distinct: ['sloc'],
-      }),
     ]);
 
     const availableYears = yearGroups.map((y) => y.year);
@@ -91,38 +87,13 @@ export async function GET(req: NextRequest) {
     const monthScopeWhere =
       monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere;
     const canQueryLink = scope.isGlobal || gudangId > 0;
+    const needsSeparateDetectedSlocs =
+      (monthParam >= 1 && monthParam <= 12) || availableYears.length > 1;
 
-    const [
-      allMonthGroups,
-      accMonthGroups,
-      noLabelMonthGroups,
-      wrongSlocMonthGroups,
-      rawLinkRow,
-      gudangAllGroups,
-      gudangAccGroups,
-      slocAllGroups,
-      slocAccGroups,
-      slocNoLabelGroups,
-      slocWrongSlocGroups,
-    ] = await Promise.all([
+    const [monthGroups, rawLinkRow, gudangGroups, slocGroups, detectedSlocRows] = await Promise.all([
       prisma.kpiPickStageRecord.groupBy({
-        by: ['month'],
+        by: ['month', 'isAccurate', 'failReason'],
         where: scopeWhere,
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, isAccurate: true },
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'no_label' },
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'wrong_sloc' },
         _count: { id: true },
       }),
       canQueryLink
@@ -134,35 +105,22 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(null),
       prisma.kpiPickStageRecord.groupBy({
-        by: ['gudangId'],
+        by: ['gudangId', 'isAccurate'],
         where: monthScopeWhere,
         _count: { id: true },
       }),
       prisma.kpiPickStageRecord.groupBy({
-        by: ['gudangId'],
-        where: { ...monthScopeWhere, isAccurate: true },
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['sloc'],
+        by: ['sloc', 'isAccurate', 'failReason'],
         where: monthScopeWhere,
         _count: { id: true },
       }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['sloc'],
-        where: { ...monthScopeWhere, isAccurate: true },
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['sloc'],
-        where: { ...monthScopeWhere, failReason: 'no_label' },
-        _count: { id: true },
-      }),
-      prisma.kpiPickStageRecord.groupBy({
-        by: ['sloc'],
-        where: { ...monthScopeWhere, failReason: 'wrong_sloc' },
-        _count: { id: true },
-      }),
+      needsSeparateDetectedSlocs
+        ? prisma.kpiPickStageRecord.findMany({
+            where: { sloc: { not: '' }, ...yearScopeWhere },
+            select: { sloc: true },
+            distinct: ['sloc'],
+          })
+        : Promise.resolve(null),
     ]);
 
     let linkedRule: KpiIndicatorRule | undefined;
@@ -190,40 +148,49 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const accByMonth = new Map<number, number>();
-    for (const ag of accMonthGroups) accByMonth.set(ag.month, ag._count.id);
-    const noLblByMonth = new Map<number, number>();
-    for (const ng of noLabelMonthGroups) noLblByMonth.set(ng.month, ng._count.id);
-    const wrgByMonth = new Map<number, number>();
-    for (const wg of wrongSlocMonthGroups) wrgByMonth.set(wg.month, wg._count.id);
+    const monthTotals = new Map<
+      number,
+      { total: number; accurate: number; noLabel: number; wrongSloc: number }
+    >();
+    for (const g of monthGroups) {
+      const cur = monthTotals.get(g.month) ?? { total: 0, accurate: 0, noLabel: 0, wrongSloc: 0 };
+      cur.total += g._count.id;
+      if (g.isAccurate) cur.accurate += g._count.id;
+      if (g.failReason === 'no_label') cur.noLabel += g._count.id;
+      if (g.failReason === 'wrong_sloc') cur.wrongSloc += g._count.id;
+      monthTotals.set(g.month, cur);
+    }
 
-    const monthlyInputs: PickStageMonthlyInput[] = allMonthGroups.map((mg) => {
-      const totalCount = mg._count.id;
-      const accurateCount = accByMonth.get(mg.month) ?? 0;
-      return {
-        month: mg.month,
+    const monthlyInputs: PickStageMonthlyInput[] = Array.from(monthTotals.entries()).map(
+      ([month, v]) => ({
+        month,
         hasData: true,
-        totalCount,
-        accurateCount,
-        inaccurateCount: Math.max(0, totalCount - accurateCount),
-        noLabelCount: noLblByMonth.get(mg.month) ?? 0,
-        wrongSlocCount: wrgByMonth.get(mg.month) ?? 0,
-      };
-    });
+        totalCount: v.total,
+        accurateCount: v.accurate,
+        inaccurateCount: Math.max(0, v.total - v.accurate),
+        noLabelCount: v.noLabel,
+        wrongSlocCount: v.wrongSloc,
+      })
+    );
 
     const { months: monthlyMetrics, summary } = computePickStageMonthlyMetrics({
       monthlyTotals: monthlyInputs,
       indicatorRule: linkedRule,
     });
 
-    const accByGudang = new Map<number, number>();
-    for (const ga of gudangAccGroups) accByGudang.set(ga.gudangId ?? 0, ga._count.id);
+    const gudangTotals = new Map<number, { gudangId: number | null; total: number; accurate: number }>();
+    for (const g of gudangGroups) {
+      const gKey = g.gudangId ?? 0;
+      const cur = gudangTotals.get(gKey) ?? { gudangId: g.gudangId, total: 0, accurate: 0 };
+      cur.total += g._count.id;
+      if (g.isAccurate) cur.accurate += g._count.id;
+      gudangTotals.set(gKey, cur);
+    }
 
-    const gudangBreakdown = gudangAllGroups
+    const gudangBreakdown = Array.from(gudangTotals.values())
       .map((ga) => {
-        const gKey = ga.gudangId ?? 0;
-        const totalCount = ga._count.id;
-        const accurateCount = accByGudang.get(gKey) ?? 0;
+        const totalCount = ga.total;
+        const accurateCount = ga.accurate;
         const inaccurateCount = Math.max(0, totalCount - accurateCount);
         const gInfo = ga.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ga.gudangId) : null;
         const rawPct = totalCount > 0 ? roundTo((accurateCount / totalCount) * 100, 2) : 0;
@@ -240,30 +207,36 @@ export async function GET(req: NextRequest) {
       .sort((a, b) => (a.gudangId ?? 999) - (b.gudangId ?? 999));
 
     const pickingSet = new Set(pickingSlocs);
-    const accBySloc = new Map<string, number>();
-    for (const sa of slocAccGroups) accBySloc.set(sa.sloc, sa._count.id);
-    const noLblBySloc = new Map<string, number>();
-    for (const sn of slocNoLabelGroups) noLblBySloc.set(sn.sloc, sn._count.id);
-    const wrgBySloc = new Map<string, number>();
-    for (const sw of slocWrongSlocGroups) wrgBySloc.set(sw.sloc, sw._count.id);
+    const slocTotals = new Map<
+      string,
+      { total: number; accurate: number; noLabel: number; wrongSloc: number }
+    >();
+    for (const g of slocGroups) {
+      const cur = slocTotals.get(g.sloc) ?? { total: 0, accurate: 0, noLabel: 0, wrongSloc: 0 };
+      cur.total += g._count.id;
+      if (g.isAccurate) cur.accurate += g._count.id;
+      if (g.failReason === 'no_label') cur.noLabel += g._count.id;
+      if (g.failReason === 'wrong_sloc') cur.wrongSloc += g._count.id;
+      slocTotals.set(g.sloc, cur);
+    }
 
-    const slocBreakdown = slocAllGroups
-      .map((sa) => {
-        const totalCount = sa._count.id;
-        const accurateCount = accBySloc.get(sa.sloc) ?? 0;
-        const noLabelCount = noLblBySloc.get(sa.sloc) ?? 0;
-        const wrongSlocCount = wrgBySloc.get(sa.sloc) ?? 0;
-        const gid = gudangFromSloc(sa.sloc);
+    const slocBreakdown = Array.from(slocTotals.entries())
+      .map(([sloc, v]) => {
+        const totalCount = v.total;
+        const accurateCount = v.accurate;
+        const noLabelCount = v.noLabel;
+        const wrongSlocCount = v.wrongSloc;
+        const gid = gudangFromSloc(sloc);
         const gInfo = gid ? GUDANG_LIST.find((g) => g.gudangId === gid) : null;
         return {
-          sloc: sa.sloc,
+          sloc,
           gudangId: gid,
-          gudangName: sa.sloc ? (gInfo?.name ?? 'Non-Gudang') : 'Kosong',
+          gudangName: sloc ? (gInfo?.name ?? 'Non-Gudang') : 'Kosong',
           totalCount,
           accurateCount,
           noLabelCount,
           wrongSlocCount,
-          isConfiguredPicking: pickingSet.has(sa.sloc.trim().toUpperCase()),
+          isConfiguredPicking: pickingSet.has(sloc.trim().toUpperCase()),
         };
       })
       .sort((a, b) => b.totalCount - a.totalCount || a.sloc.localeCompare(b.sloc));
@@ -318,7 +291,11 @@ export async function GET(req: NextRequest) {
           ? `${KPI_MONTHS_SHORT[monthParam - 1]} ${year}`
           : `Tahun ${year}`,
       pickingSlocs,
-      detectedSlocs: normalizePickingSlocs(detectedSlocRows.map((d) => d.sloc)),
+      detectedSlocs: normalizePickingSlocs(
+        detectedSlocRows
+          ? detectedSlocRows.map((d) => d.sloc)
+          : Array.from(slocTotals.keys()).filter(Boolean)
+      ),
       monthlyMetrics,
       summary,
       linkedAssessmentId: validLinkedAssessmentId,
@@ -386,6 +363,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiPickStageRecord.deleteMany({ where });
+    invalidateKpiCaches();
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);

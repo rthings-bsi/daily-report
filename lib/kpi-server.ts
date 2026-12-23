@@ -168,6 +168,12 @@ export function buildKpiAssessmentWhere(
 
   base.createdBy = ctx.username;
   if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
+    if (ctx.roleScope === 'merger' && scope.allowedGudangs.length > 1) {
+      base.AND = [
+        { OR: [{ gudangId: { in: scope.allowedGudangs } }, { gudangId: null }] },
+      ];
+      return base;
+    }
     base.gudangId =
       scope.allowedGudangs.length === 1
         ? scope.allowedGudangs[0]
@@ -214,6 +220,9 @@ export function assertKpiAssessmentAccess(
   }
   if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
     if (row.gudangId !== null && scope.allowedGudangs.includes(row.gudangId)) {
+      return;
+    }
+    if (row.gudangId === null && ctx.roleScope === 'merger' && scope.allowedGudangs.length > 1) {
       return;
     }
     throw new ApiError(403, 'Forbidden: scorecard KPI berada di luar cakupan gudang Anda');
@@ -426,10 +435,109 @@ function getKpiModuleDelegate(
   return delegate as KpiModuleDelegateLike;
 }
 
+const KPI_CACHE_TTL_MS = 60_000;
+
+export interface KpiModuleAvailability {
+  slowMoving: Record<number, { monthsCount: number; totalRows: number }>;
+  setl: Record<number, { monthsCount: number; totalRows: number; validRows: number }>;
+  downtimeSupply: Record<
+    number,
+    { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
+  >;
+  changeBatch: Record<
+    number,
+    {
+      monthsCount: number;
+      totalRows: number;
+      changeBatchRows: number;
+      changeGradeRows: number;
+    }
+  >;
+  pickStage: Record<
+    number,
+    { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
+  >;
+  materialQuality: Record<
+    number,
+    { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
+  >;
+}
+
+let officialManagersCache: { usernames: string[]; expiresAt: number } | null = null;
+const officialOwnerCache = new Map<string, { owner: string | null; expiresAt: number }>();
+const officialOwnersByYearCache = new Map<
+  string,
+  { map: Map<number, string>; expiresAt: number }
+>();
+const moduleAvailabilityCache = new Map<
+  string,
+  { data: KpiModuleAvailability; expiresAt: number }
+>();
+
+export function invalidateKpiCaches(): void {
+  officialManagersCache = null;
+  officialOwnerCache.clear();
+  officialOwnersByYearCache.clear();
+  moduleAvailabilityCache.clear();
+}
+
+export function buildKpiModuleAvailabilityCacheKey(params: {
+  isDataManager: boolean;
+  effectiveOwner: string;
+  gudangWhere: Record<string, unknown>;
+}): string {
+  const gVal = params.gudangWhere.gudangId;
+  const gKey =
+    typeof gVal === 'number'
+      ? `g${gVal}`
+      : gVal &&
+          typeof gVal === 'object' &&
+          'in' in gVal &&
+          Array.isArray((gVal as { in: unknown[] }).in)
+        ? `g${[...(gVal as { in: number[] }).in].sort((a, b) => a - b).join(',')}`
+        : 'all';
+  return params.isDataManager ? `mgr:${params.effectiveOwner}:${gKey}` : `off:${gKey}`;
+}
+
+export function getCachedKpiModuleAvailability(key: string): KpiModuleAvailability | null {
+  const entry = moduleAvailabilityCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    moduleAvailabilityCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+export function setCachedKpiModuleAvailability(key: string, data: KpiModuleAvailability): void {
+  if (moduleAvailabilityCache.size > 200) {
+    moduleAvailabilityCache.clear();
+  }
+  moduleAvailabilityCache.set(key, { data, expiresAt: Date.now() + KPI_CACHE_TTL_MS });
+}
+
+function serializeGudangWhereKey(gudangWhere: Record<string, unknown>): string {
+  const gVal = gudangWhere.gudangId;
+  if (typeof gVal === 'number') return `g${gVal}`;
+  if (
+    gVal &&
+    typeof gVal === 'object' &&
+    'in' in gVal &&
+    Array.isArray((gVal as { in: unknown[] }).in)
+  ) {
+    return `g${[...(gVal as { in: number[] }).in].sort((a, b) => a - b).join(',')}`;
+  }
+  return 'all';
+}
+
 /** Mengembalikan daftar username role Pengelola Data KPI (admin & role dengan izin `kpi:edit-tabs`), admin di urutan awal. */
 export async function listOfficialKpiDataManagerUsernames(
   client: PrismaLike
 ): Promise<string[]> {
+  const useCache = client === prisma;
+  if (useCache && officialManagersCache && Date.now() <= officialManagersCache.expiresAt) {
+    return officialManagersCache.usernames;
+  }
   const roles = await client.roleConfig.findMany({
     select: { roleId: true, permissions: true },
   });
@@ -449,7 +557,11 @@ export async function listOfficialKpiDataManagerUsernames(
     ...users.filter((u) => u.role === 'admin').map((u) => u.username),
     ...users.filter((u) => u.role !== 'admin').map((u) => u.username),
   ];
-  return Array.from(new Set(ordered.filter(Boolean)));
+  const result = Array.from(new Set(ordered.filter(Boolean)));
+  if (useCache) {
+    officialManagersCache = { usernames: result, expiresAt: Date.now() + KPI_CACHE_TTL_MS };
+  }
+  return result;
 }
 
 /** Memilih satu sumber Pengelola Data KPI resmi per modul/tahun/gudang berdasarkan upload terbaru (tie-break: admin dulu) untuk cegah double-count. */
@@ -495,6 +607,14 @@ export async function resolveOfficialKpiModuleOwner(
     params.managerUsernames ?? (await listOfficialKpiDataManagerUsernames(client));
   if (managers.length === 0) return null;
 
+  const useCache = client === prisma;
+  const cacheKey = `${params.modelProp}|${params.year ?? 'all'}|${serializeGudangWhereKey(params.gudangWhere)}|${managers.join(',')}`;
+  if (useCache) {
+    const cached = officialOwnerCache.get(cacheKey);
+    if (cached && Date.now() <= cached.expiresAt) return cached.owner;
+    if (cached) officialOwnerCache.delete(cacheKey);
+  }
+
   const where: Record<string, unknown> = {
     ...params.gudangWhere,
     uploadedBy: { in: managers },
@@ -508,7 +628,12 @@ export async function resolveOfficialKpiModuleOwner(
     where,
     _max: { createdAt: true },
   });
-  return pickOfficialOwnerFromGroups(groups, managers);
+  const owner = pickOfficialOwnerFromGroups(groups, managers);
+  if (useCache) {
+    if (officialOwnerCache.size > 400) officialOwnerCache.clear();
+    officialOwnerCache.set(cacheKey, { owner, expiresAt: Date.now() + KPI_CACHE_TTL_MS });
+  }
+  return owner;
 }
 
 /** Peta owner resmi per tahun (`year -> username`) untuk satu modul agar `GET /api/kpi` bebas double-count. */
@@ -524,6 +649,14 @@ export async function resolveOfficialKpiModuleOwnersByYear(
   if (params.managerUsernames.length === 0) return result;
   const delegate = getKpiModuleDelegate(client, params.modelProp);
   if (!delegate) return result;
+
+  const useCache = client === prisma;
+  const cacheKey = `${params.modelProp}|${serializeGudangWhereKey(params.gudangWhere)}|${params.managerUsernames.join(',')}`;
+  if (useCache) {
+    const cached = officialOwnersByYearCache.get(cacheKey);
+    if (cached && Date.now() <= cached.expiresAt) return new Map(cached.map);
+    if (cached) officialOwnersByYearCache.delete(cacheKey);
+  }
 
   const groups = await delegate.groupBy({
     by: ['year', 'uploadedBy'],
@@ -546,6 +679,13 @@ export async function resolveOfficialKpiModuleOwnersByYear(
   for (const [yr, list] of byYear.entries()) {
     const picked = pickOfficialOwnerFromGroups(list, params.managerUsernames);
     if (picked) result.set(yr, picked);
+  }
+  if (useCache) {
+    if (officialOwnersByYearCache.size > 200) officialOwnersByYearCache.clear();
+    officialOwnersByYearCache.set(cacheKey, {
+      map: new Map(result),
+      expiresAt: Date.now() + KPI_CACHE_TTL_MS,
+    });
   }
   return result;
 }
@@ -1058,12 +1198,46 @@ export async function listKpiAvailableOwners(ctx: UserContext): Promise<string[]
   return ctx.username ? [ctx.username, ...others] : others;
 }
 
+/** Mengambil daftar gudangIds bila pemilik scorecard memiliki role scope `merger` (mis. [10,11,12] atau [3,4]). */
+export async function resolveMergerGudangIdsForOwner(
+  client: PrismaLike,
+  ownerUsername: string | null | undefined
+): Promise<number[] | undefined> {
+  const clean = (ownerUsername ?? '').trim();
+  if (!clean) return undefined;
+  const user = await client.user.findUnique({
+    where: { username: clean },
+    select: { role: true },
+  });
+  if (!user?.role) return undefined;
+  const roleCfg = await client.roleConfig.findUnique({
+    where: { roleId: user.role },
+    select: { scope: true, gudangIds: true },
+  });
+  if (!roleCfg || roleCfg.scope !== 'merger' || !roleCfg.gudangIds) return undefined;
+  const parsed = safeJsonParse<unknown>(roleCfg.gudangIds, []);
+  if (!Array.isArray(parsed)) return undefined;
+  const ids = Array.from(
+    new Set(
+      parsed
+        .map((v) => Number(v))
+        .filter((id) => Number.isInteger(id) && id >= 1 && id <= 14)
+    )
+  ).sort((a, b) => a - b);
+  return ids.length > 1 ? ids : undefined;
+}
+
 export async function resolveKpiModuleSyncTarget(
   ctx: UserContext,
   bodyGudangId: unknown,
   linkedAssessmentId: string | null | undefined,
   requestedOwner?: string | null
-): Promise<{ gudangId: number; linkedAssessmentId: string | null; owner: string }> {
+): Promise<{
+  gudangId: number;
+  gudangIds?: number[];
+  linkedAssessmentId: string | null;
+  owner: string;
+}> {
   const scope = resolveKpiAccessScope(ctx);
   let validatedAssessmentId: string | null = null;
   let assessmentGudangId: number | null = null;
@@ -1119,6 +1293,16 @@ export async function resolveKpiModuleSyncTarget(
       );
     }
     return { gudangId: reqGudang, linkedAssessmentId: validatedAssessmentId, owner };
+  }
+
+  // Combined merger scope (e.g. Gudang 10-12 or Gudang 3-4)
+  if (ctx.roleScope === 'merger' && allowed.length > 1) {
+    return {
+      gudangId: 0,
+      gudangIds: allowed,
+      linkedAssessmentId: validatedAssessmentId,
+      owner,
+    };
   }
 
   if (assessmentGudangId && allowed.includes(assessmentGudangId)) {
@@ -1589,6 +1773,7 @@ export async function syncModuleAssessmentsAfterImportTx(
     }
   }
 
+  invalidateKpiCaches();
   return Array.from(new Set(syncedNames));
 }
 

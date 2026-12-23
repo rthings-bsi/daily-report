@@ -1456,6 +1456,7 @@ function KpiPageContent() {
               <KpiSetlPanel
                 assessments={assessments}
                 canManage={canEditTabs}
+                isAdmin={isAdmin}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}

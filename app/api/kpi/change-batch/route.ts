@@ -17,6 +17,7 @@ import {
   buildKpiAssessmentWhere,
   canManageKpiData,
   getKpiModuleLinkForOwner,
+  invalidateKpiCaches,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
@@ -79,28 +80,10 @@ export async function GET(req: NextRequest) {
       monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere;
     const canQueryLink = scope.isGlobal || gudangId > 0;
 
-    const [
-      allMonthGroups,
-      errMonthGroups,
-      gradeMonthGroups,
-      rawLinkRow,
-      gudangAllGroups,
-      gudangErrGroups,
-      gudangGradeGroups,
-    ] = await Promise.all([
+    const [monthGroups, rawLinkRow, gudangGroups] = await Promise.all([
       prisma.kpiChangeBatchRecord.groupBy({
-        by: ['month'],
+        by: ['month', 'isChangeBatch', 'changeType'],
         where: scopeWhere,
-        _count: { id: true },
-      }),
-      prisma.kpiChangeBatchRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, isChangeBatch: true },
-        _count: { id: true },
-      }),
-      prisma.kpiChangeBatchRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, changeType: 'change_grade' },
         _count: { id: true },
       }),
       canQueryLink
@@ -112,18 +95,8 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(null),
       prisma.kpiChangeBatchRecord.groupBy({
-        by: ['gudangId'],
+        by: ['gudangId', 'isChangeBatch', 'changeType'],
         where: monthScopeWhere,
-        _count: { id: true },
-      }),
-      prisma.kpiChangeBatchRecord.groupBy({
-        by: ['gudangId'],
-        where: { ...monthScopeWhere, isChangeBatch: true },
-        _count: { id: true },
-      }),
-      prisma.kpiChangeBatchRecord.groupBy({
-        by: ['gudangId'],
-        where: { ...monthScopeWhere, changeType: 'change_grade' },
         _count: { id: true },
       }),
     ]);
@@ -153,35 +126,48 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const errByMonth = new Map<number, number>();
-    for (const eg of errMonthGroups) errByMonth.set(eg.month, eg._count.id);
-    const gradeByMonth = new Map<number, number>();
-    for (const gg of gradeMonthGroups) gradeByMonth.set(gg.month, gg._count.id);
+    const monthTotals = new Map<number, { total: number; err: number; grade: number }>();
+    for (const g of monthGroups) {
+      const cur = monthTotals.get(g.month) ?? { total: 0, err: 0, grade: 0 };
+      cur.total += g._count.id;
+      if (g.isChangeBatch) cur.err += g._count.id;
+      if (g.changeType === 'change_grade') cur.grade += g._count.id;
+      monthTotals.set(g.month, cur);
+    }
 
-    const monthlyInputs: ChangeBatchMonthlyInput[] = allMonthGroups.map((mg) => ({
-      month: mg.month,
-      hasData: true,
-      totalCount: mg._count.id,
-      changeBatchCount: errByMonth.get(mg.month) ?? 0,
-      changeGradeCount: gradeByMonth.get(mg.month) ?? 0,
-    }));
+    const monthlyInputs: ChangeBatchMonthlyInput[] = Array.from(monthTotals.entries()).map(
+      ([month, v]) => ({
+        month,
+        hasData: true,
+        totalCount: v.total,
+        changeBatchCount: v.err,
+        changeGradeCount: v.grade,
+      })
+    );
 
     const { months: monthlyMetrics, summary } = computeChangeBatchMonthlyMetrics({
       monthlyTotals: monthlyInputs,
       indicatorRule: linkedRule,
     });
 
-    const errByGudang = new Map<number, number>();
-    for (const ge of gudangErrGroups) errByGudang.set(ge.gudangId ?? 0, ge._count.id);
-    const gradeByGudang = new Map<number, number>();
-    for (const gg of gudangGradeGroups) gradeByGudang.set(gg.gudangId ?? 0, gg._count.id);
+    const gudangTotals = new Map<
+      number,
+      { gudangId: number | null; total: number; err: number; grade: number }
+    >();
+    for (const g of gudangGroups) {
+      const gKey = g.gudangId ?? 0;
+      const cur = gudangTotals.get(gKey) ?? { gudangId: g.gudangId, total: 0, err: 0, grade: 0 };
+      cur.total += g._count.id;
+      if (g.isChangeBatch) cur.err += g._count.id;
+      if (g.changeType === 'change_grade') cur.grade += g._count.id;
+      gudangTotals.set(gKey, cur);
+    }
 
-    const gudangBreakdown = gudangAllGroups
+    const gudangBreakdown = Array.from(gudangTotals.values())
       .map((ga) => {
-        const gKey = ga.gudangId ?? 0;
-        const totalCount = ga._count.id;
-        const changeBatchCount = errByGudang.get(gKey) ?? 0;
-        const changeGradeCount = gradeByGudang.get(gKey) ?? 0;
+        const totalCount = ga.total;
+        const changeBatchCount = ga.err;
+        const changeGradeCount = ga.grade;
         const gInfo = ga.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ga.gudangId) : null;
         const rawPct = totalCount > 0 ? roundTo((changeBatchCount / totalCount) * 100, 2) : 0;
         return {
@@ -300,6 +286,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiChangeBatchRecord.deleteMany({ where });
+    invalidateKpiCaches();
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);

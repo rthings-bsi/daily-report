@@ -40,35 +40,29 @@ export async function collectSetlSyncEntries(
     params.ownerUsername
   );
 
-  const [allMonthGroups, validMonthGroups] = await Promise.all([
-    client.kpiSetlRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-    }),
-    client.kpiSetlRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, isValid: true },
-      _count: { id: true },
-    }),
-  ]);
+  const grouped = await client.kpiSetlRecord.groupBy({
+    by: ['month', 'isValid'],
+    where: scopeWhere,
+    _count: { id: true },
+  });
 
-  const validByMonth = new Map<number, number>();
-  for (const vg of validMonthGroups) {
-    validByMonth.set(vg.month, vg._count.id);
+  const byMonth = new Map<number, { total: number; valid: number }>();
+  for (const g of grouped) {
+    const cur = byMonth.get(g.month) ?? { total: 0, valid: 0 };
+    cur.total += g._count.id;
+    if (g.isValid) cur.valid += g._count.id;
+    byMonth.set(g.month, cur);
   }
 
   let totalRecords = 0;
-  const monthlyInputs: SetlMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    totalRecords += totalCount;
-    const validCount = validByMonth.get(mg.month) ?? 0;
+  const monthlyInputs: SetlMonthlyInput[] = Array.from(byMonth.entries()).map(([month, v]) => {
+    totalRecords += v.total;
     return {
-      month: mg.month,
+      month,
       hasData: true,
-      totalCount,
-      validCount,
-      invalidCount: Math.max(0, totalCount - validCount),
+      totalCount: v.total,
+      validCount: v.valid,
+      invalidCount: Math.max(0, v.total - v.valid),
     };
   });
 

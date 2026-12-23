@@ -18,6 +18,7 @@ import {
   canManageKpiData,
   ensureDefaultKpiTemplate,
   getKpiModuleLinkForOwner,
+  invalidateKpiCaches,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
   resolveKpiOwnerFilter,
@@ -79,40 +80,26 @@ export async function GET(req: NextRequest) {
     const scopeWhere = { year, ...baseRecordWhere };
     const canQueryLink = scope.isGlobal || gudangId > 0;
 
-    const [allMonthGroups, closedMonthGroups, rawLinkRow, gudangAllGroups, gudangClosedGroups] =
-      await Promise.all([
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['month'],
-          where: scopeWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['month'],
-          where: { ...scopeWhere, isClosed: true },
-          _count: { id: true },
-        }),
-        canQueryLink
-          ? getKpiModuleLinkForOwner(prisma, {
-              owner,
-              moduleKey: 'material_quality',
-              year,
-              gudangId,
-            })
-          : Promise.resolve(null),
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['gudangId'],
-          where: monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere,
-          _count: { id: true },
-        }),
-        prisma.kpiMaterialQualityRecord.groupBy({
-          by: ['gudangId'],
-          where:
-            monthParam >= 1 && monthParam <= 12
-              ? { ...scopeWhere, month: monthParam, isClosed: true }
-              : { ...scopeWhere, isClosed: true },
-          _count: { id: true },
-        }),
-      ]);
+    const [monthGroups, rawLinkRow, gudangGroups] = await Promise.all([
+      prisma.kpiMaterialQualityRecord.groupBy({
+        by: ['month', 'isClosed'],
+        where: scopeWhere,
+        _count: { id: true },
+      }),
+      canQueryLink
+        ? getKpiModuleLinkForOwner(prisma, {
+            owner,
+            moduleKey: 'material_quality',
+            year,
+            gudangId,
+          })
+        : Promise.resolve(null),
+      prisma.kpiMaterialQualityRecord.groupBy({
+        by: ['gudangId', 'isClosed'],
+        where: monthParam >= 1 && monthParam <= 12 ? { ...scopeWhere, month: monthParam } : scopeWhere,
+        _count: { id: true },
+      }),
+    ]);
 
     let linkedRule: KpiIndicatorRule | undefined;
     let validLinkedAssessmentId: string | null = null;
@@ -145,38 +132,42 @@ export async function GET(req: NextRequest) {
       linkedRule = getDefaultMaterialQualityRule(tpl.indicators);
     }
 
-    const closedByMonth = new Map<number, number>();
-    for (const cg of closedMonthGroups) {
-      closedByMonth.set(cg.month, cg._count.id);
+    const monthTotals = new Map<number, { total: number; closed: number }>();
+    for (const g of monthGroups) {
+      const cur = monthTotals.get(g.month) ?? { total: 0, closed: 0 };
+      cur.total += g._count.id;
+      if (g.isClosed) cur.closed += g._count.id;
+      monthTotals.set(g.month, cur);
     }
 
-    const monthlyInputs: MaterialQualityMonthlyInput[] = allMonthGroups.map((mg) => {
-      const totalCount = mg._count.id;
-      const closedCount = closedByMonth.get(mg.month) ?? 0;
-      return {
-        month: mg.month,
+    const monthlyInputs: MaterialQualityMonthlyInput[] = Array.from(monthTotals.entries()).map(
+      ([month, v]) => ({
+        month,
         hasData: true,
-        totalCount,
-        closedCount,
-        openCount: Math.max(0, totalCount - closedCount),
-      };
-    });
+        totalCount: v.total,
+        closedCount: v.closed,
+        openCount: Math.max(0, v.total - v.closed),
+      })
+    );
 
     const { months: monthlyMetrics, summary } = computeMaterialQualityMonthlyMetrics({
       monthlyTotals: monthlyInputs,
       indicatorRule: linkedRule,
     });
 
-    const closedByGudang = new Map<number, number>();
-    for (const gc of gudangClosedGroups) {
-      closedByGudang.set(gc.gudangId ?? 0, gc._count.id);
+    const gudangTotals = new Map<number, { gudangId: number | null; total: number; closed: number }>();
+    for (const g of gudangGroups) {
+      const gKey = g.gudangId ?? 0;
+      const cur = gudangTotals.get(gKey) ?? { gudangId: g.gudangId, total: 0, closed: 0 };
+      cur.total += g._count.id;
+      if (g.isClosed) cur.closed += g._count.id;
+      gudangTotals.set(gKey, cur);
     }
 
-    const gudangBreakdown = gudangAllGroups
+    const gudangBreakdown = Array.from(gudangTotals.values())
       .map((ga) => {
-        const gKey = ga.gudangId ?? 0;
-        const totalCount = ga._count.id;
-        const closedCount = closedByGudang.get(gKey) ?? 0;
+        const totalCount = ga.total;
+        const closedCount = ga.closed;
         const openCount = Math.max(0, totalCount - closedCount);
         const gInfo = ga.gudangId ? GUDANG_LIST.find((g) => g.gudangId === ga.gudangId) : null;
         return {
@@ -300,6 +291,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiMaterialQualityRecord.deleteMany({ where });
+    invalidateKpiCaches();
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);

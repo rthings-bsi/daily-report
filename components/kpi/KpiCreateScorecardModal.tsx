@@ -24,6 +24,7 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
 }) => {
   const defaultTpl = templates.find((t) => t.isDefault) ?? templates[0];
   const isScoped = Array.isArray(allowedGudangs);
+  const isMergerScope = isScoped && allowedGudangs.length > 1;
   const scopedGudangList = useMemo(
     () =>
       isScoped
@@ -40,14 +41,16 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
   const [department, setDepartment] = useState(defaultTpl?.department ?? 'Warehouse');
   const [templateId, setTemplateId] = useState(defaultTpl?.id ?? '');
   const [gudangId, setGudangId] = useState<number>(
-    isScoped && allowedGudangs.length > 0 ? allowedGudangs[0] : 0
+    isScoped && allowedGudangs.length === 1 ? allowedGudangs[0] : 0
   );
   const [autoPullModules, setAutoPullModules] = useState(true);
 
   useEffect(() => {
     if (!open || !isScoped) return;
-    if (allowedGudangs.length > 0 && !allowedGudangs.includes(gudangId)) {
+    if (allowedGudangs.length === 1 && gudangId !== allowedGudangs[0]) {
       setGudangId(allowedGudangs[0]);
+    } else if (allowedGudangs.length > 1 && gudangId !== 0 && !allowedGudangs.includes(gudangId)) {
+      setGudangId(0);
     }
   }, [open, isScoped, allowedGudangs, gudangId]);
 
@@ -102,9 +105,10 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
     setJabatan(emp.jabatan);
     setDivision(emp.division);
     setDepartment(emp.department);
-    const matchedGudang =
-      emp.gudangIds.find((id) => !isScoped || allowedGudangs.includes(id)) ??
-      (isScoped && allowedGudangs.length > 0 ? allowedGudangs[0] : 0);
+    const matchedGudang = isMergerScope
+      ? 0
+      : (emp.gudangIds.find((id) => !isScoped || allowedGudangs.includes(id)) ??
+        (isScoped && allowedGudangs.length === 1 ? allowedGudangs[0] : 0));
     setGudangId(matchedGudang);
     if (emp.defaultTemplateId && templates.some((t) => t.id === emp.defaultTemplateId)) {
       setTemplateId(emp.defaultTemplateId);
@@ -345,6 +349,11 @@ export const KpiCreateScorecardModal: React.FC<KpiCreateScorecardModalProps> = (
                   className="neu-input w-full min-w-0 h-9 px-3 rounded-xl font-bold truncate cursor-pointer disabled:opacity-80"
                 >
                   {!isScoped && <option value={0}>Semua Gudang (Total Dept)</option>}
+                  {isMergerScope && (
+                    <option value={0}>
+                      Gabungan ({scopedGudangList.map((g) => `Gd ${g.gudangId}`).join(' + ')})
+                    </option>
+                  )}
                   {scopedGudangList.length === 0 && isScoped && (
                     <option value={0}>Belum Ada Gudang</option>
                   )}

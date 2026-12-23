@@ -40,11 +40,12 @@ export async function collectAllKpiModulesData(
     owner: string;
     year: number;
     gudangId: number;
+    gudangIds?: number[];
     indicators: KpiIndicatorRule[];
     useOfficialDataSource?: boolean;
   }
 ): Promise<CollectedKpiModulesResult> {
-  const { owner, year, gudangId, indicators, useOfficialDataSource } = params;
+  const { owner, year, gudangId, gudangIds, indicators, useOfficialDataSource } = params;
 
   const emptyEntries = { entries: [] as KpiMonthlyEntryInput[], skipped: false, totalCount: 0 };
   let smOwner: string | null = owner;
@@ -56,7 +57,12 @@ export async function collectAllKpiModulesData(
 
   if (useOfficialDataSource) {
     const managerUsernames = await listOfficialKpiDataManagerUsernames(client);
-    const gudangWhere = gudangId > 0 ? { gudangId } : {};
+    const gudangWhere =
+      gudangId > 0
+        ? { gudangId }
+        : gudangIds && gudangIds.length > 0
+          ? { gudangId: { in: gudangIds } }
+          : {};
     const resolveMod = (modelProp: KpiModuleModelKey) =>
       resolveOfficialKpiModuleOwner(client, { modelProp, gudangWhere, year, managerUsernames });
     [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner] = await Promise.all([
@@ -74,25 +80,26 @@ export async function collectAllKpiModulesData(
       ? collectSlowMovingSyncEntries(client, {
           year,
           gudangId,
+          gudangIds,
           ownerUsername: smOwner,
           planOwnerUsername: useOfficialDataSource ? owner : undefined,
           indicators,
         })
       : Promise.resolve({ entries: [] as KpiMonthlyEntryInput[], planRow: null, skipped: false, hasPlan: false }),
     setlOwner
-      ? collectSetlSyncEntries(client, { year, gudangId, ownerUsername: setlOwner, indicators })
+      ? collectSetlSyncEntries(client, { year, gudangId, gudangIds, ownerUsername: setlOwner, indicators })
       : Promise.resolve(emptyEntries),
     dsOwner
-      ? collectDowntimeSupplySyncEntries(client, { year, gudangId, ownerUsername: dsOwner, indicators })
+      ? collectDowntimeSupplySyncEntries(client, { year, gudangId, gudangIds, ownerUsername: dsOwner, indicators })
       : Promise.resolve(emptyEntries),
     cbOwner
-      ? collectChangeBatchSyncEntries(client, { year, gudangId, ownerUsername: cbOwner, indicators })
+      ? collectChangeBatchSyncEntries(client, { year, gudangId, gudangIds, ownerUsername: cbOwner, indicators })
       : Promise.resolve(emptyEntries),
     psOwner
-      ? collectPickStageSyncEntries(client, { year, gudangId, ownerUsername: psOwner, indicators })
+      ? collectPickStageSyncEntries(client, { year, gudangId, gudangIds, ownerUsername: psOwner, indicators })
       : Promise.resolve(emptyEntries),
     mqOwner
-      ? collectMaterialQualitySyncEntries(client, { year, gudangId, ownerUsername: mqOwner, indicators })
+      ? collectMaterialQualitySyncEntries(client, { year, gudangId, gudangIds, ownerUsername: mqOwner, indicators })
       : Promise.resolve({ ...emptyEntries, ruleCode: 'pipa_nc_sortir' }),
   ]);
 

@@ -11,6 +11,7 @@ import {
   canEditKpiTabs,
   canPullKpiScorecard,
   resolveKpiAccessScope,
+  resolveMergerGudangIdsForOwner,
   KPI_TX_OPTIONS,
   applySyncedKpiEntriesTx,
   serializeKpiAssessment,
@@ -67,9 +68,22 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       }
     }
 
+    const isMergerUser =
+      ctx.roleScope === 'merger' &&
+      Array.isArray(scope.allowedGudangs) &&
+      scope.allowedGudangs.length > 1;
     const year = existingRow.periode;
-    const gudangId = requestedGudangId ?? existingRow.gudangId ?? 0;
-    if (!scope.isGlobal && gudangId <= 0) {
+    let gudangId = requestedGudangId ?? existingRow.gudangId ?? 0;
+    let gudangIds: number[] | undefined;
+
+    if (isMergerUser && (requestedGudangId === undefined || requestedGudangId === 0)) {
+      gudangId = 0;
+      gudangIds = scope.allowedGudangs!;
+    } else if (scope.isGlobal && gudangId === 0 && existingRow.createdBy) {
+      gudangIds = await resolveMergerGudangIdsForOwner(prisma, existingRow.createdBy);
+    }
+
+    if (!scope.isGlobal && gudangId <= 0 && !gudangIds?.length) {
       throw new ApiError(
         403,
         'Scorecard belum terikat ke gudang spesifik sehingga tidak dapat menarik data lintas gudang.'
@@ -85,6 +99,7 @@ export async function POST(req: NextRequest, { params }: RouteContext) {
       owner: targetOwner,
       year,
       gudangId,
+      gudangIds,
       indicators: baseAssessment.indicators,
       useOfficialDataSource: !canEditKpiTabs(ctx),
     });

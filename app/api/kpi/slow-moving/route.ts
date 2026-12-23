@@ -20,6 +20,7 @@ import {
   canManageKpiData,
   canPullKpiScorecard,
   getKpiSlowMovingPlanForOwner,
+  invalidateKpiCaches,
   listKpiSlowMovingPlansForOwnerTx,
   resolveKpiModuleQueryScope,
   resolveKpiModuleReadContext,
@@ -80,7 +81,8 @@ export async function GET(req: NextRequest) {
     const baseRecordWhere = { ...scope.gudangWhere, uploadedBy: owner };
     const scopeWhere = { year, ...baseRecordWhere };
     const prevDecWhere = { year: year - 1, month: 12, ...baseRecordWhere };
-    const canQueryPlan = scope.isGlobal || gudangId > 0;
+    const canQueryPlan =
+      scope.isGlobal || gudangId > 0 || (scope.allowedGudangs?.length ?? 0) > 1;
 
     const [currentYearRows, prevDecRows, officialPlanRow, selfPlanRow] = await Promise.all([
       prisma.kpiSlowMovingRecord.findMany({
@@ -369,6 +371,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiSlowMovingRecord.deleteMany({ where });
+    invalidateKpiCaches();
 
     // Recompute affected linked assessments within caller & owner scope
     const ownerPlans = await listKpiSlowMovingPlansForOwnerTx(prisma, { owner, year });

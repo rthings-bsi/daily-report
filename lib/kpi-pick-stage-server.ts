@@ -14,6 +14,7 @@ import {
   applySyncedKpiEntriesTx,
   buildKpiModuleSyncScopeWhere,
   formatKpiModuleScopeLabel,
+  invalidateKpiCaches,
   listAllKpiModuleLinksForYearsTx,
   serializeKpiAssessment,
   type PrismaLike,
@@ -66,52 +67,40 @@ export async function collectPickStageSyncEntries(
     params.ownerUsername
   );
 
-  const [allMonthGroups, accurateMonthGroups, noLabelMonthGroups, wrongSlocMonthGroups] =
-    await Promise.all([
-      client.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: scopeWhere,
-        _count: { id: true },
-      }),
-      client.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, isAccurate: true },
-        _count: { id: true },
-      }),
-      client.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'no_label' },
-        _count: { id: true },
-      }),
-      client.kpiPickStageRecord.groupBy({
-        by: ['month'],
-        where: { ...scopeWhere, failReason: 'wrong_sloc' },
-        _count: { id: true },
-      }),
-    ]);
+  const grouped = await client.kpiPickStageRecord.groupBy({
+    by: ['month', 'isAccurate', 'failReason'],
+    where: scopeWhere,
+    _count: { id: true },
+  });
 
-  const accByMonth = new Map<number, number>();
-  for (const ag of accurateMonthGroups) accByMonth.set(ag.month, ag._count.id);
-  const noLblByMonth = new Map<number, number>();
-  for (const ng of noLabelMonthGroups) noLblByMonth.set(ng.month, ng._count.id);
-  const wrgByMonth = new Map<number, number>();
-  for (const wg of wrongSlocMonthGroups) wrgByMonth.set(wg.month, wg._count.id);
+  const byMonth = new Map<
+    number,
+    { total: number; accurate: number; noLabel: number; wrongSloc: number }
+  >();
+  for (const g of grouped) {
+    const cur = byMonth.get(g.month) ?? { total: 0, accurate: 0, noLabel: 0, wrongSloc: 0 };
+    cur.total += g._count.id;
+    if (g.isAccurate) cur.accurate += g._count.id;
+    if (g.failReason === 'no_label') cur.noLabel += g._count.id;
+    if (g.failReason === 'wrong_sloc') cur.wrongSloc += g._count.id;
+    byMonth.set(g.month, cur);
+  }
 
   let totalRecords = 0;
-  const monthlyInputs: PickStageMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    totalRecords += totalCount;
-    const accurateCount = accByMonth.get(mg.month) ?? 0;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount,
-      accurateCount,
-      inaccurateCount: Math.max(0, totalCount - accurateCount),
-      noLabelCount: noLblByMonth.get(mg.month) ?? 0,
-      wrongSlocCount: wrgByMonth.get(mg.month) ?? 0,
-    };
-  });
+  const monthlyInputs: PickStageMonthlyInput[] = Array.from(byMonth.entries()).map(
+    ([month, v]) => {
+      totalRecords += v.total;
+      return {
+        month,
+        hasData: true,
+        totalCount: v.total,
+        accurateCount: v.accurate,
+        inaccurateCount: Math.max(0, v.total - v.accurate),
+        noLabelCount: v.noLabel,
+        wrongSlocCount: v.wrongSloc,
+      };
+    }
+  );
 
   const { months } = computePickStageMonthlyMetrics({
     monthlyTotals: monthlyInputs,
@@ -227,6 +216,7 @@ export async function savePickingSlocsAndRecalcTx(
     recalculatedAccurate = okRes.count;
     recalculatedNoLabel = noLblRes.count;
     recalculatedWrongSloc = wrgRes.count;
+    invalidateKpiCaches();
 
     if (yearRows.length > 0) {
       const links = await listAllKpiModuleLinksForYearsTx(tx, {

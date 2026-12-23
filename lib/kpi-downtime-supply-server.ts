@@ -135,39 +135,36 @@ export async function collectDowntimeSupplySyncEntries(
     params.ownerUsername
   );
 
-  const [allMonthGroups, onTimeMonthGroups] = await Promise.all([
-    client.kpiDowntimeSupplyRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-      _sum: { tungguBahan: true },
-    }),
-    client.kpiDowntimeSupplyRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, isOnTime: true },
-      _count: { id: true },
-    }),
-  ]);
+  const grouped = await client.kpiDowntimeSupplyRecord.groupBy({
+    by: ['month', 'isOnTime'],
+    where: scopeWhere,
+    _count: { id: true },
+    _sum: { tungguBahan: true },
+  });
 
-  const onTimeByMonth = new Map<number, number>();
-  for (const og of onTimeMonthGroups) {
-    onTimeByMonth.set(og.month, og._count.id);
+  const byMonth = new Map<number, { total: number; onTime: number; minutes: number }>();
+  for (const g of grouped) {
+    const cur = byMonth.get(g.month) ?? { total: 0, onTime: 0, minutes: 0 };
+    cur.total += g._count.id;
+    if (g.isOnTime) cur.onTime += g._count.id;
+    cur.minutes += g._sum.tungguBahan ?? 0;
+    byMonth.set(g.month, cur);
   }
 
   let totalRecords = 0;
-  const monthlyInputs: DowntimeSupplyMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    totalRecords += totalCount;
-    const onTimeCount = onTimeByMonth.get(mg.month) ?? 0;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount,
-      onTimeCount,
-      downtimeCount: Math.max(0, totalCount - onTimeCount),
-      totalDowntimeMinutes: mg._sum.tungguBahan ?? 0,
-    };
-  });
+  const monthlyInputs: DowntimeSupplyMonthlyInput[] = Array.from(byMonth.entries()).map(
+    ([month, v]) => {
+      totalRecords += v.total;
+      return {
+        month,
+        hasData: true,
+        totalCount: v.total,
+        onTimeCount: v.onTime,
+        downtimeCount: Math.max(0, v.total - v.onTime),
+        totalDowntimeMinutes: v.minutes,
+      };
+    }
+  );
 
   const { months } = computeDowntimeSupplyMonthlyMetrics({
     monthlyTotals: monthlyInputs,

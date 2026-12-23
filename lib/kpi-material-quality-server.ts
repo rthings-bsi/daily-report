@@ -45,37 +45,33 @@ export async function collectMaterialQualitySyncEntries(
     params.ownerUsername
   );
 
-  const [allMonthGroups, closedMonthGroups] = await Promise.all([
-    client.kpiMaterialQualityRecord.groupBy({
-      by: ['month'],
-      where: scopeWhere,
-      _count: { id: true },
-    }),
-    client.kpiMaterialQualityRecord.groupBy({
-      by: ['month'],
-      where: { ...scopeWhere, isClosed: true },
-      _count: { id: true },
-    }),
-  ]);
+  const grouped = await client.kpiMaterialQualityRecord.groupBy({
+    by: ['month', 'isClosed'],
+    where: scopeWhere,
+    _count: { id: true },
+  });
 
-  const closedByMonth = new Map<number, number>();
-  for (const cg of closedMonthGroups) {
-    closedByMonth.set(cg.month, cg._count.id);
+  const byMonth = new Map<number, { total: number; closed: number }>();
+  for (const g of grouped) {
+    const cur = byMonth.get(g.month) ?? { total: 0, closed: 0 };
+    cur.total += g._count.id;
+    if (g.isClosed) cur.closed += g._count.id;
+    byMonth.set(g.month, cur);
   }
 
   let totalRecords = 0;
-  const monthlyInputs: MaterialQualityMonthlyInput[] = allMonthGroups.map((mg) => {
-    const totalCount = mg._count.id;
-    totalRecords += totalCount;
-    const closedCount = closedByMonth.get(mg.month) ?? 0;
-    return {
-      month: mg.month,
-      hasData: true,
-      totalCount,
-      closedCount,
-      openCount: Math.max(0, totalCount - closedCount),
-    };
-  });
+  const monthlyInputs: MaterialQualityMonthlyInput[] = Array.from(byMonth.entries()).map(
+    ([month, v]) => {
+      totalRecords += v.total;
+      return {
+        month,
+        hasData: true,
+        totalCount: v.total,
+        closedCount: v.closed,
+        openCount: Math.max(0, v.total - v.closed),
+      };
+    }
+  );
 
   const { months } = computeMaterialQualityMonthlyMetrics({
     monthlyTotals: monthlyInputs,
