@@ -216,7 +216,7 @@ export async function savePickingSlocsAndRecalcTx(
     recalculatedAccurate = okRes.count;
     recalculatedNoLabel = noLblRes.count;
     recalculatedWrongSloc = wrgRes.count;
-    invalidateKpiCaches();
+    await invalidateKpiCaches(tx);
 
     if (yearRows.length > 0) {
       const links = await listAllKpiModuleLinksForYearsTx(tx, {

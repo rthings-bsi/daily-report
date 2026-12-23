@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import nextDynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import {
@@ -33,20 +34,8 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
 import { computeAssessmentSummary } from '@/lib/kpi';
-import { createKpiSpindoPdfPreview, printKpiSpindoPdf } from '@/lib/kpi-pdf';
 import { cn } from '@/lib/utils';
-import { KpiCharts } from '@/components/kpi/KpiCharts';
-import { KpiChangeBatchPanel } from '@/components/kpi/KpiChangeBatchPanel';
-import { KpiCreateScorecardModal } from '@/components/kpi/KpiCreateScorecardModal';
-import { KpiDowntimeSupplyPanel } from '@/components/kpi/KpiDowntimeSupplyPanel';
-import { KpiImportModal } from '@/components/kpi/KpiImportModal';
-import { KpiMaterialQualityPanel } from '@/components/kpi/KpiMaterialQualityPanel';
 import { KpiMatrixTable } from '@/components/kpi/KpiMatrixTable';
-import { KpiPdfPreviewModal } from '@/components/kpi/KpiPdfPreviewModal';
-import { KpiPickStagePanel } from '@/components/kpi/KpiPickStagePanel';
-import { KpiSetlPanel } from '@/components/kpi/KpiSetlPanel';
-import { KpiSlowMovingPanel } from '@/components/kpi/KpiSlowMovingPanel';
-import { KpiTemplateManager } from '@/components/kpi/KpiTemplateManager';
 import {
   fmtPctId,
   fmtPtsId,
@@ -56,6 +45,130 @@ import {
   type KpiTemplateDTO,
   type KpiUploadLogDTO,
 } from '@/components/kpi/kpi-ui-helpers';
+
+const PanelLoadingFallback = () => (
+  <div className="neu-card p-10 flex items-center justify-center gap-2.5 text-xs font-semibold text-[var(--neu-text-muted)]">
+    <Loader2 size={18} className="animate-spin text-[var(--neu-accent)]" />
+    <span>Memuat modul...</span>
+  </div>
+);
+
+const KpiCharts = nextDynamic(
+  () => import('@/components/kpi/KpiCharts').then((m) => m.KpiCharts),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiChangeBatchPanel = nextDynamic(
+  () => import('@/components/kpi/KpiChangeBatchPanel').then((m) => m.KpiChangeBatchPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiDowntimeSupplyPanel = nextDynamic(
+  () => import('@/components/kpi/KpiDowntimeSupplyPanel').then((m) => m.KpiDowntimeSupplyPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiMaterialQualityPanel = nextDynamic(
+  () => import('@/components/kpi/KpiMaterialQualityPanel').then((m) => m.KpiMaterialQualityPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiPickStagePanel = nextDynamic(
+  () => import('@/components/kpi/KpiPickStagePanel').then((m) => m.KpiPickStagePanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiSetlPanel = nextDynamic(
+  () => import('@/components/kpi/KpiSetlPanel').then((m) => m.KpiSetlPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiSlowMovingPanel = nextDynamic(
+  () => import('@/components/kpi/KpiSlowMovingPanel').then((m) => m.KpiSlowMovingPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiTemplateManager = nextDynamic(
+  () => import('@/components/kpi/KpiTemplateManager').then((m) => m.KpiTemplateManager),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiCreateScorecardModal = nextDynamic(
+  () => import('@/components/kpi/KpiCreateScorecardModal').then((m) => m.KpiCreateScorecardModal),
+  { ssr: false }
+);
+const KpiImportModal = nextDynamic(
+  () => import('@/components/kpi/KpiImportModal').then((m) => m.KpiImportModal),
+  { ssr: false }
+);
+const KpiPdfPreviewModal = nextDynamic(
+  () => import('@/components/kpi/KpiPdfPreviewModal').then((m) => m.KpiPdfPreviewModal),
+  { ssr: false }
+);
+
+const KPI_SWR_TTL_MS = 5 * 60_000;
+const EMPTY_MODULE_AVAILABILITY = {
+  slowMoving: {} as Record<number, { monthsCount: number; totalRows: number }>,
+  setl: {} as Record<number, { monthsCount: number; totalRows: number; validRows: number }>,
+  downtimeSupply: {} as Record<
+    number,
+    { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
+  >,
+  changeBatch: {} as Record<
+    number,
+    { monthsCount: number; totalRows: number; changeBatchRows: number; changeGradeRows: number }
+  >,
+  pickStage: {} as Record<
+    number,
+    { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
+  >,
+  materialQuality: {} as Record<
+    number,
+    { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
+  >,
+};
+
+interface KpiApiPayload {
+  assessments?: KpiAssessmentDTO[];
+  templates?: KpiTemplateDTO[];
+  uploadLogs?: KpiUploadLogDTO[];
+  moduleAvailability?: typeof EMPTY_MODULE_AVAILABILITY | null;
+  canEditMatrix?: boolean;
+  canManageScorecard?: boolean;
+  canPullScorecard?: boolean;
+  canEditTabs?: boolean;
+  canManageTemplates?: boolean;
+  allowedGudangs?: number[] | null;
+  isGlobalScope?: boolean;
+  currentUsername?: string;
+  effectiveOwner?: string;
+  availableOwners?: string[];
+}
+
+function getKpiSwrKey(userId: string, owner: string): string {
+  return `spindo_kpi_swr_v1:${userId}:${owner || '__default__'}`;
+}
+
+function readKpiSwrCache(userId: string, owner: string): KpiApiPayload | null {
+  if (typeof window === 'undefined' || !userId) return null;
+  try {
+    const raw = window.sessionStorage.getItem(getKpiSwrKey(userId, owner));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts?: number; data?: KpiApiPayload };
+    if (!parsed?.data || typeof parsed.ts !== 'number') return null;
+    if (Date.now() - parsed.ts > KPI_SWR_TTL_MS) {
+      window.sessionStorage.removeItem(getKpiSwrKey(userId, owner));
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeKpiSwrCache(userId: string, owner: string, data: KpiApiPayload): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.sessionStorage.setItem(
+      getKpiSwrKey(userId, owner),
+      JSON.stringify({ ts: Date.now(), data })
+    );
+  } catch {
+    /* ignore storage quota / private mode errors */
+  }
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -82,33 +195,9 @@ function KpiPageContent() {
   const [assessments, setAssessments] = useState<KpiAssessmentDTO[]>([]);
   const [templates, setTemplates] = useState<KpiTemplateDTO[]>([]);
   const [uploadLogs, setUploadLogs] = useState<KpiUploadLogDTO[]>([]);
-  const [moduleAvailability, setModuleAvailability] = useState<{
-    slowMoving: Record<number, { monthsCount: number; totalRows: number }>;
-    setl: Record<number, { monthsCount: number; totalRows: number; validRows: number }>;
-    downtimeSupply: Record<
-      number,
-      { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
-    >;
-    changeBatch: Record<
-      number,
-      { monthsCount: number; totalRows: number; changeBatchRows: number; changeGradeRows: number }
-    >;
-    pickStage: Record<
-      number,
-      { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
-    >;
-    materialQuality: Record<
-      number,
-      { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
-    >;
-  }>({
-    slowMoving: {},
-    setl: {},
-    downtimeSupply: {},
-    changeBatch: {},
-    pickStage: {},
-    materialQuality: {},
-  });
+  const [moduleAvailability, setModuleAvailability] = useState(EMPTY_MODULE_AVAILABILITY);
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [availabilityLoadedKey, setAvailabilityLoadedKey] = useState<string>('');
   const [canEditMatrix, setCanEditMatrix] = useState(false);
   const [canManageScorecard, setCanManageScorecard] = useState(false);
   const [canPullScorecard, setCanPullScorecard] = useState(false);
@@ -120,6 +209,8 @@ function KpiPageContent() {
   const [availableOwners, setAvailableOwners] = useState<string[]>([]);
   const [selectedOwner, setSelectedOwner] = useState<string>('');
   const selectedOwnerRef = useRef<string>('');
+  const fetchSeqRef = useRef(0);
+  const sessionUserId = session?.user?.id ?? '';
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -156,6 +247,7 @@ function KpiPageContent() {
   const handleOpenPdfPreview = async (assessment: KpiAssessmentDTO) => {
     try {
       setExportingPdf(true);
+      const { createKpiSpindoPdfPreview } = await import('@/lib/kpi-pdf');
       const preview = await createKpiSpindoPdfPreview(assessment);
       setPdfPreview({ url: preview.blobUrl, fileName: preview.fileName, assessment });
     } catch (err) {
@@ -172,6 +264,7 @@ function KpiPageContent() {
   const handlePrintPdf = async (assessment: KpiAssessmentDTO) => {
     try {
       setExportingPdf(true);
+      const { printKpiSpindoPdf } = await import('@/lib/kpi-pdf');
       await printKpiSpindoPdf(assessment);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mencetak PDF KPI');
@@ -188,17 +281,8 @@ function KpiPageContent() {
     }
   }, [status, hasAccess, router]);
 
-  const loadKpiData = useCallback(async (preferId?: string, ownerOverride?: string) => {
-    try {
-      setLoading(true);
-      setErrorMsg(null);
-      const ownerToQuery = ownerOverride !== undefined ? ownerOverride : selectedOwnerRef.current;
-      const qs = ownerToQuery ? `?owner=${encodeURIComponent(ownerToQuery)}` : '';
-      const res = await fetch(`/api/kpi${qs}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal memuat data KPI');
-      }
+  const applyKpiPayload = useCallback(
+    (data: KpiApiPayload, preferId?: string, ownerOverride?: string) => {
       const list = (data.assessments ?? []) as KpiAssessmentDTO[];
       setAssessments(list);
       setTemplates((data.templates ?? []) as KpiTemplateDTO[]);
@@ -240,18 +324,86 @@ function KpiPageContent() {
       } else {
         setSelectedId((prev) => (prev && list.some((a) => a.id === prev) ? prev : list[0]?.id ?? ''));
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat data KPI');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
+
+  const loadKpiData = useCallback(
+    async (preferId?: string, ownerOverride?: string) => {
+      const seq = ++fetchSeqRef.current;
+      const ownerToQuery = ownerOverride !== undefined ? ownerOverride : selectedOwnerRef.current;
+      if (ownerOverride !== undefined) {
+        setModuleAvailability(EMPTY_MODULE_AVAILABILITY);
+        setAvailabilityLoadedKey('');
+      }
+
+      // Instant Stale-While-Revalidate paint from sessionStorage while revalidating fresh data
+      const cached = readKpiSwrCache(sessionUserId, ownerToQuery);
+      if (cached) {
+        applyKpiPayload(cached, preferId, ownerOverride);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+
+      try {
+        setErrorMsg(null);
+        const qs = ownerToQuery ? `?owner=${encodeURIComponent(ownerToQuery)}` : '';
+        const res = await fetch(`/api/kpi${qs}`, { cache: 'no-store' });
+        const data = (await res.json()) as KpiApiPayload & { error?: string };
+        if (seq !== fetchSeqRef.current) return;
+        if (!res.ok) {
+          throw new Error(data.error || 'Gagal memuat data KPI');
+        }
+        applyKpiPayload(data, preferId, ownerOverride);
+        writeKpiSwrCache(sessionUserId, ownerToQuery, data);
+        if (data.effectiveOwner && data.effectiveOwner !== ownerToQuery) {
+          writeKpiSwrCache(sessionUserId, data.effectiveOwner, data);
+        }
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
+        setErrorMsg(err instanceof Error ? err.message : 'Gagal memuat data KPI');
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [applyKpiPayload, sessionUserId]
+  );
 
   useEffect(() => {
     if (status === 'authenticated' && hasAccess) {
       void loadKpiData();
     }
   }, [status, hasAccess, loadKpiData]);
+
+  // Fetch heavy module availability lazily only when empty state needs to show available tab pills
+  useEffect(() => {
+    if (status !== 'authenticated' || !hasAccess || loading || assessments.length > 0) return;
+    const ownerKey = selectedOwner || currentUsername || '__default__';
+    if (availabilityLoadedKey === ownerKey) return;
+
+    const controller = new AbortController();
+    setAvailabilityLoading(true);
+    const qs = selectedOwner ? `?owner=${encodeURIComponent(selectedOwner)}` : '';
+    fetch(`/api/kpi/availability${qs}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!controller.signal.aborted && payload?.moduleAvailability) {
+          setModuleAvailability(payload.moduleAvailability);
+          setAvailabilityLoadedKey(ownerKey);
+        }
+      })
+      .catch(() => {
+        /* non-blocking background indicator */
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAvailabilityLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [status, hasAccess, loading, assessments.length, selectedOwner, currentUsername, availabilityLoadedKey]);
 
   const handleSelectOwner = useCallback(
     (nextOwner: string) => {
@@ -943,13 +1095,29 @@ function KpiPageContent() {
           </div>
         )}
 
-        {/* Loading state */}
+        {/* Loading state: skeleton matches Scorecard layout to minimize perceived wait */}
         {loading ? (
-          <div className="neu-card p-12 flex flex-col items-center justify-center gap-3">
-            <Loader2 size={28} className="animate-spin text-[var(--neu-accent)]" />
-            <p className="text-xs font-semibold text-[var(--neu-text-muted)]">
-              Memuat data penilaian KPI...
-            </p>
+          <div className="neu-card p-5 sm:p-6 space-y-5 animate-pulse" aria-busy="true">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="h-3 w-48 rounded-full bg-[var(--neu-border)]/70" />
+                <div className="h-6 w-72 rounded-xl bg-[var(--neu-border)]/80" />
+              </div>
+              <div className="flex gap-2">
+                <div className="h-9 w-24 rounded-xl bg-[var(--neu-border)]/60" />
+                <div className="h-9 w-28 rounded-xl bg-[var(--neu-border)]/60" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-14 rounded-2xl bg-[var(--neu-border)]/45" />
+              ))}
+            </div>
+            <div className="space-y-2.5 pt-2">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-11 w-full rounded-xl bg-[var(--neu-border)]/40" />
+              ))}
+            </div>
           </div>
         ) : (
           <>
@@ -973,7 +1141,12 @@ function KpiPageContent() {
                           : 'Belum ada scorecard penilaian KPI untuk cakupan gudang Anda pada periode ini.'}
                       </p>
 
-                      {(Object.keys(moduleAvailability.slowMoving).length > 0 ||
+                      {availabilityLoading ? (
+                        <div className="mt-3 p-3 rounded-2xl neu-inset-sm text-left text-[11px] flex items-center gap-2 text-[var(--neu-text-muted)]">
+                          <Loader2 size={13} className="animate-spin text-[var(--neu-accent)]" />
+                          <span>Memeriksa ketersediaan data tab pendukung...</span>
+                        </div>
+                      ) : (Object.keys(moduleAvailability.slowMoving).length > 0 ||
                         Object.keys(moduleAvailability.setl).length > 0 ||
                         Object.keys(moduleAvailability.downtimeSupply ?? {}).length > 0 ||
                         Object.keys(moduleAvailability.changeBatch ?? {}).length > 0 ||
@@ -1681,19 +1854,21 @@ function KpiPageContent() {
       </div>
 
       {/* Modals */}
-      <KpiPdfPreviewModal
-        open={Boolean(pdfPreview)}
-        previewUrl={pdfPreview?.url ?? null}
-        fileName={pdfPreview?.fileName ?? 'KPI.pdf'}
-        employeeName={pdfPreview?.assessment.employeeName ?? ''}
-        periode={pdfPreview?.assessment.periode ?? ''}
-        onClose={closePdfPreview}
-        onPrint={() => {
-          if (pdfPreview) void handlePrintPdf(pdfPreview.assessment);
-        }}
-      />
+      {Boolean(pdfPreview) && (
+        <KpiPdfPreviewModal
+          open={Boolean(pdfPreview)}
+          previewUrl={pdfPreview?.url ?? null}
+          fileName={pdfPreview?.fileName ?? 'KPI.pdf'}
+          employeeName={pdfPreview?.assessment.employeeName ?? ''}
+          periode={pdfPreview?.assessment.periode ?? ''}
+          onClose={closePdfPreview}
+          onPrint={() => {
+            if (pdfPreview) void handlePrintPdf(pdfPreview.assessment);
+          }}
+        />
+      )}
 
-      {canPullScorecard && (
+      {canPullScorecard && createModalOpen && (
         <KpiCreateScorecardModal
           open={createModalOpen}
           onClose={() => setCreateModalOpen(false)}
@@ -1702,7 +1877,7 @@ function KpiPageContent() {
           onCreated={(newId) => void reloadAfterSelfMutation(newId)}
         />
       )}
-      {canManageScorecard && (
+      {canManageScorecard && importModalOpen && (
         <KpiImportModal
           open={importModalOpen}
           onClose={() => setImportModalOpen(false)}

@@ -436,6 +436,8 @@ function getKpiModuleDelegate(
 }
 
 const KPI_CACHE_TTL_MS = 60_000;
+const KPI_AVAIL_SNAPSHOT_TTL_MS = 5 * 60_000;
+const KPI_AVAIL_SNAPSHOT_PREFIX = 'kpi_avail_snap:';
 
 export interface KpiModuleAvailability {
   slowMoving: Record<number, { monthsCount: number; totalRows: number }>;
@@ -464,6 +466,7 @@ export interface KpiModuleAvailability {
 }
 
 let officialManagersCache: { usernames: string[]; expiresAt: number } | null = null;
+const availableOwnersCache = new Map<string, { owners: string[]; expiresAt: number }>();
 const officialOwnerCache = new Map<string, { owner: string | null; expiresAt: number }>();
 const officialOwnersByYearCache = new Map<
   string,
@@ -474,11 +477,324 @@ const moduleAvailabilityCache = new Map<
   { data: KpiModuleAvailability; expiresAt: number }
 >();
 
-export function invalidateKpiCaches(): void {
+export async function invalidateKpiCaches(client: PrismaLike = prisma): Promise<void> {
   officialManagersCache = null;
+  availableOwnersCache.clear();
   officialOwnerCache.clear();
   officialOwnersByYearCache.clear();
   moduleAvailabilityCache.clear();
+  try {
+    await client.systemSetting.deleteMany({
+      where: { key: { startsWith: KPI_AVAIL_SNAPSHOT_PREFIX } },
+    });
+  } catch {
+    /* keep L1 clear even if DB snapshot cleanup fails */
+  }
+}
+
+export async function loadKpiModuleAvailability(
+  ctx: UserContext,
+  ownerParam?: string | null
+): Promise<KpiModuleAvailability> {
+  const isDataManager = canEditKpiTabs(ctx);
+  const moduleOwner = resolveKpiOwnerFilter(ctx, ownerParam, false);
+  const moduleWhere = buildKpiModuleRecordWhere(ctx, undefined, moduleOwner.effectiveOwner);
+  const moduleGudangWhere = { ...moduleWhere };
+  delete moduleGudangWhere.uploadedBy;
+
+  const cacheKey = buildKpiModuleAvailabilityCacheKey({
+    isDataManager,
+    effectiveOwner: moduleOwner.effectiveOwner ?? ctx.username,
+    gudangWhere: moduleGudangWhere,
+  });
+
+  // L1 RAM cache (per warm serverless instance)
+  const l1 = getCachedKpiModuleAvailability(cacheKey);
+  if (l1) return l1;
+
+  // L2 persistent rollup snapshot in SystemSetting (survives cold starts & multi-instance routing)
+  const snapKey = `${KPI_AVAIL_SNAPSHOT_PREFIX}${cacheKey}`;
+  try {
+    const snap = await prisma.systemSetting.findUnique({ where: { key: snapKey } });
+    if (snap?.value) {
+      const parsed = safeJsonParse<{ data?: KpiModuleAvailability; expiresAt?: number } | null>(
+        snap.value,
+        null
+      );
+      if (parsed?.data && typeof parsed.expiresAt === 'number' && Date.now() <= parsed.expiresAt) {
+        setCachedKpiModuleAvailability(cacheKey, parsed.data);
+        return parsed.data;
+      }
+    }
+  } catch {
+    /* fallback to computing from tables */
+  }
+
+  const managerUsernames = isDataManager
+    ? []
+    : await listOfficialKpiDataManagerUsernames(prisma);
+  const buildAvailabilityWhere = async (
+    modelProp: KpiModuleModelKey
+  ): Promise<Record<string, unknown> | null> => {
+    if (isDataManager) return moduleWhere;
+    if (managerUsernames.length === 0) return null;
+    const ownersByYear = await resolveOfficialKpiModuleOwnersByYear(prisma, {
+      modelProp,
+      gudangWhere: moduleGudangWhere,
+      managerUsernames,
+    });
+    if (ownersByYear.size === 0) return null;
+    return {
+      ...moduleGudangWhere,
+      OR: Array.from(ownersByYear.entries()).map(([yr, owner]) => ({
+        year: yr,
+        uploadedBy: owner,
+      })),
+    };
+  };
+
+  const [slowMoving, setl, downtimeSupply, changeBatch, pickStage, materialQuality] =
+    await Promise.all([
+      (async (): Promise<Record<number, { monthsCount: number; totalRows: number }>> => {
+        if (!('kpiSlowMovingRecord' in prisma) || !prisma.kpiSlowMovingRecord) return {};
+        const smWhere = await buildAvailabilityWhere('kpiSlowMovingRecord');
+        if (!smWhere) return {};
+        const smGroups = await prisma.kpiSlowMovingRecord.groupBy({
+          by: ['year', 'month'],
+          where: smWhere,
+          _count: { id: true },
+        });
+        const map: Record<number, { months: Set<number>; totalRows: number }> = {};
+        for (const g of smGroups) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            { monthsCount: v.months.size, totalRows: v.totalRows },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<number, { monthsCount: number; totalRows: number; validRows: number }>
+      > => {
+        if (!('kpiSetlRecord' in prisma) || !prisma.kpiSetlRecord) return {};
+        const setlWhere = await buildAvailabilityWhere('kpiSetlRecord');
+        if (!setlWhere) return {};
+        const setlGroups = await prisma.kpiSetlRecord.groupBy({
+          by: ['year', 'month', 'isValid'],
+          where: setlWhere,
+          _count: { id: true },
+        });
+        const map: Record<number, { months: Set<number>; totalRows: number; validRows: number }> =
+          {};
+        for (const g of setlGroups) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0, validRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          if (g.isValid) map[g.year].validRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              validRows: v.validRows,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; onTimeRows: number; totalMinutes: number }
+        >
+      > => {
+        if (!('kpiDowntimeSupplyRecord' in prisma) || !prisma.kpiDowntimeSupplyRecord) return {};
+        const dsWhere = await buildAvailabilityWhere('kpiDowntimeSupplyRecord');
+        if (!dsWhere) return {};
+        const dsGroups = await prisma.kpiDowntimeSupplyRecord.groupBy({
+          by: ['year', 'month', 'isOnTime'],
+          where: dsWhere,
+          _count: { id: true },
+          _sum: { tungguBahan: true },
+        });
+        const map: Record<
+          number,
+          { months: Set<number>; totalRows: number; onTimeRows: number; totalMinutes: number }
+        > = {};
+        for (const g of dsGroups) {
+          if (!map[g.year]) {
+            map[g.year] = { months: new Set(), totalRows: 0, onTimeRows: 0, totalMinutes: 0 };
+          }
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          if (g.isOnTime) map[g.year].onTimeRows += g._count.id;
+          map[g.year].totalMinutes += g._sum.tungguBahan ?? 0;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              onTimeRows: v.onTimeRows,
+              totalMinutes: Math.round(v.totalMinutes * 100) / 100,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          {
+            monthsCount: number;
+            totalRows: number;
+            changeBatchRows: number;
+            changeGradeRows: number;
+          }
+        >
+      > => {
+        if (!('kpiChangeBatchRecord' in prisma) || !prisma.kpiChangeBatchRecord) return {};
+        const cbWhere = await buildAvailabilityWhere('kpiChangeBatchRecord');
+        if (!cbWhere) return {};
+        const cbGroups = await prisma.kpiChangeBatchRecord.groupBy({
+          by: ['year', 'month', 'isChangeBatch', 'changeType'],
+          where: cbWhere,
+          _count: { id: true },
+        });
+        const map: Record<
+          number,
+          {
+            months: Set<number>;
+            totalRows: number;
+            changeBatchRows: number;
+            changeGradeRows: number;
+          }
+        > = {};
+        for (const g of cbGroups) {
+          if (!map[g.year]) {
+            map[g.year] = {
+              months: new Set(),
+              totalRows: 0,
+              changeBatchRows: 0,
+              changeGradeRows: 0,
+            };
+          }
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          if (g.isChangeBatch) map[g.year].changeBatchRows += g._count.id;
+          if (g.changeType === 'change_grade') map[g.year].changeGradeRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              changeBatchRows: v.changeBatchRows,
+              changeGradeRows: v.changeGradeRows,
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; accurateRows: number; inaccurateRows: number }
+        >
+      > => {
+        if (!('kpiPickStageRecord' in prisma) || !prisma.kpiPickStageRecord) return {};
+        const psWhere = await buildAvailabilityWhere('kpiPickStageRecord');
+        if (!psWhere) return {};
+        const psGroups = await prisma.kpiPickStageRecord.groupBy({
+          by: ['year', 'month', 'isAccurate'],
+          where: psWhere,
+          _count: { id: true },
+        });
+        const map: Record<number, { months: Set<number>; totalRows: number; accurateRows: number }> =
+          {};
+        for (const g of psGroups) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0, accurateRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          if (g.isAccurate) map[g.year].accurateRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              accurateRows: v.accurateRows,
+              inaccurateRows: Math.max(0, v.totalRows - v.accurateRows),
+            },
+          ])
+        );
+      })(),
+      (async (): Promise<
+        Record<
+          number,
+          { monthsCount: number; totalRows: number; closedRows: number; openRows: number }
+        >
+      > => {
+        if (!('kpiMaterialQualityRecord' in prisma) || !prisma.kpiMaterialQualityRecord) return {};
+        const mqWhere = await buildAvailabilityWhere('kpiMaterialQualityRecord');
+        if (!mqWhere) return {};
+        const mqGroups = await prisma.kpiMaterialQualityRecord.groupBy({
+          by: ['year', 'month', 'isClosed'],
+          where: mqWhere,
+          _count: { id: true },
+        });
+        const map: Record<number, { months: Set<number>; totalRows: number; closedRows: number }> =
+          {};
+        for (const g of mqGroups) {
+          if (!map[g.year]) map[g.year] = { months: new Set(), totalRows: 0, closedRows: 0 };
+          map[g.year].months.add(g.month);
+          map[g.year].totalRows += g._count.id;
+          if (g.isClosed) map[g.year].closedRows += g._count.id;
+        }
+        return Object.fromEntries(
+          Object.entries(map).map(([yr, v]) => [
+            Number(yr),
+            {
+              monthsCount: v.months.size,
+              totalRows: v.totalRows,
+              closedRows: v.closedRows,
+              openRows: Math.max(0, v.totalRows - v.closedRows),
+            },
+          ])
+        );
+      })(),
+    ]);
+
+  const data: KpiModuleAvailability = {
+    slowMoving,
+    setl,
+    downtimeSupply,
+    changeBatch,
+    pickStage,
+    materialQuality,
+  };
+  setCachedKpiModuleAvailability(cacheKey, data);
+
+  try {
+    const serialized = JSON.stringify({
+      data,
+      expiresAt: Date.now() + KPI_AVAIL_SNAPSHOT_TTL_MS,
+    });
+    await prisma.systemSetting.upsert({
+      where: { key: snapKey },
+      update: { value: serialized },
+      create: { key: snapKey, value: serialized },
+    });
+  } catch {
+    /* non-fatal: L1 cache already populated */
+  }
+  return data;
 }
 
 export function buildKpiModuleAvailabilityCacheKey(params: {
@@ -1121,6 +1437,11 @@ export async function listKpiAvailableOwners(ctx: UserContext): Promise<string[]
   const scope = resolveKpiAccessScope(ctx);
   if (!scope.isGlobal) return [];
 
+  const cached = availableOwnersCache.get(ctx.username);
+  if (cached && Date.now() <= cached.expiresAt) {
+    return cached.owners;
+  }
+
   const ownerSet = new Set<string>();
   const add = (val: string | null | undefined) => {
     const clean = (val ?? '').trim();
@@ -1129,7 +1450,8 @@ export async function listKpiAvailableOwners(ctx: UserContext): Promise<string[]
 
   add(ctx.username);
 
-  const queries: Promise<void>[] = [
+  // Only query lightweight metadata tables (avoid distinct scans on 700k+ raw rows)
+  await Promise.all([
     prisma.kpiAssessment
       .findMany({ select: { createdBy: true }, distinct: ['createdBy'] })
       .then((rows) => rows.forEach((r) => add(r.createdBy)))
@@ -1138,64 +1460,16 @@ export async function listKpiAvailableOwners(ctx: UserContext): Promise<string[]
       .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
       .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
       .catch(() => {}),
-  ];
-
-  if ('kpiSlowMovingRecord' in prisma && prisma.kpiSlowMovingRecord) {
-    queries.push(
-      prisma.kpiSlowMovingRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-  if ('kpiSetlRecord' in prisma && prisma.kpiSetlRecord) {
-    queries.push(
-      prisma.kpiSetlRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-  if ('kpiDowntimeSupplyRecord' in prisma && prisma.kpiDowntimeSupplyRecord) {
-    queries.push(
-      prisma.kpiDowntimeSupplyRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-  if ('kpiChangeBatchRecord' in prisma && prisma.kpiChangeBatchRecord) {
-    queries.push(
-      prisma.kpiChangeBatchRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-  if ('kpiPickStageRecord' in prisma && prisma.kpiPickStageRecord) {
-    queries.push(
-      prisma.kpiPickStageRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-  if ('kpiMaterialQualityRecord' in prisma && prisma.kpiMaterialQualityRecord) {
-    queries.push(
-      prisma.kpiMaterialQualityRecord
-        .findMany({ select: { uploadedBy: true }, distinct: ['uploadedBy'] })
-        .then((rows) => rows.forEach((r) => add(r.uploadedBy)))
-        .catch(() => {})
-    );
-  }
-
-  await Promise.all(queries);
+  ]);
 
   const others = Array.from(ownerSet)
     .filter((name) => name !== ctx.username)
     .sort((a, b) => a.localeCompare(b, 'id'));
 
-  return ctx.username ? [ctx.username, ...others] : others;
+  const owners = ctx.username ? [ctx.username, ...others] : others;
+  if (availableOwnersCache.size > 50) availableOwnersCache.clear();
+  availableOwnersCache.set(ctx.username, { owners, expiresAt: Date.now() + KPI_CACHE_TTL_MS });
+  return owners;
 }
 
 /** Mengambil daftar gudangIds bila pemilik scorecard memiliki role scope `merger` (mis. [10,11,12] atau [3,4]). */
@@ -1773,7 +2047,7 @@ export async function syncModuleAssessmentsAfterImportTx(
     }
   }
 
-  invalidateKpiCaches();
+  await invalidateKpiCaches(tx);
   return Array.from(new Set(syncedNames));
 }
 

@@ -371,7 +371,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiSlowMovingRecord.deleteMany({ where });
-    invalidateKpiCaches();
+    await invalidateKpiCaches(prisma);
 
     // Recompute affected linked assessments within caller & owner scope
     const ownerPlans = await listKpiSlowMovingPlansForOwnerTx(prisma, { owner, year });

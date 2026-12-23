@@ -291,7 +291,7 @@ export async function DELETE(req: NextRequest) {
     }
 
     const res = await prisma.kpiMaterialQualityRecord.deleteMany({ where });
-    invalidateKpiCaches();
+    await invalidateKpiCaches(prisma);
     return NextResponse.json({ ok: true, deletedCount: res.count });
   } catch (err) {
     return respondError(err);
