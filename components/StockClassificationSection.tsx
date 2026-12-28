@@ -21,14 +21,20 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
   stockSummary: summaryProp,
   movements,
 }) => {
-  const { isDark } = useTheme();
+  const { isDark, isFlux } = useTheme();
   const [metricMode, setMetricMode] = useState<'tonnage' | 'tx'>('tonnage');
   const penampunganList = useMemo(() => loadPenampunganSlocs(), []);
 
-  const greenColor = isDark ? '#34d399' : '#22c55e';
-  const amberColor = isDark ? '#fbbf24' : '#f59e0b';
+  const greenColor = isFlux ? '#8ae052' : isDark ? '#34d399' : '#22c55e';
+  const amberColor = isFlux ? (isDark ? '#38bdf8' : '#18443c') : isDark ? '#fbbf24' : '#f59e0b';
   const redColor = isDark ? '#fb7185' : '#ef4444';
-  const trackColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(148, 163, 184, 0.24)';
+  const trackColor = isFlux
+    ? isDark
+      ? 'rgba(255, 255, 255, 0.07)'
+      : '#edf0ea'
+    : isDark
+      ? 'rgba(255, 255, 255, 0.08)'
+      : 'rgba(148, 163, 184, 0.24)';
 
   const stockMetrics = useMemo(() => {
     const build = (fastCount: number, fastTon: number, slowCount: number, slowTon: number) => {

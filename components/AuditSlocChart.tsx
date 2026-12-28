@@ -88,32 +88,52 @@ export const AuditSlocChart: React.FC<AuditSlocChartProps> = ({
   onSelectStatus,
   gudangNameDisplay,
 }) => {
-  const { isDark } = useTheme();
+  const { isDark, isFlux } = useTheme();
   const [metricView, setMetricView] = useState<MetricViewType>('accuracy');
   const [expandedCard, setExpandedCard] = useState<'sloc' | 'all' | null>(null);
 
   const palette = useMemo(
     () =>
-      isDark
-        ? {
-            grid: 'rgba(255, 255, 255, 0.08)',
-            axis: '#93a2bc',
-            track: 'rgba(255, 255, 255, 0.06)',
-            strokeActive: '#e2e8f0',
-            tonnage: '#60a5fa',
-            qty: '#818cf8',
-            labelMuted: '#cbd5e1',
-          }
-        : {
-            grid: 'rgba(148, 163, 184, 0.25)',
-            axis: '#64748b',
-            track: '#f1f5f9',
-            strokeActive: '#0f172a',
-            tonnage: '#2563eb',
-            qty: '#6366f1',
-            labelMuted: '#475569',
-          },
-    [isDark]
+      isFlux
+        ? isDark
+          ? {
+              grid: 'rgba(255, 255, 255, 0.06)',
+              axis: '#839a90',
+              track: 'rgba(255, 255, 255, 0.05)',
+              strokeActive: '#eef5f1',
+              tonnage: '#8ee254',
+              qty: '#2dd4bf',
+              labelMuted: '#b9ccc3',
+            }
+          : {
+              grid: 'rgba(24, 68, 60, 0.08)',
+              axis: '#67766f',
+              track: '#f1f4ee',
+              strokeActive: '#18443c',
+              tonnage: '#8ae052',
+              qty: '#18443c',
+              labelMuted: '#3f4f48',
+            }
+        : isDark
+          ? {
+              grid: 'rgba(255, 255, 255, 0.08)',
+              axis: '#93a2bc',
+              track: 'rgba(255, 255, 255, 0.06)',
+              strokeActive: '#e2e8f0',
+              tonnage: '#60a5fa',
+              qty: '#818cf8',
+              labelMuted: '#cbd5e1',
+            }
+          : {
+              grid: 'rgba(148, 163, 184, 0.25)',
+              axis: '#64748b',
+              track: '#f1f5f9',
+              strokeActive: '#0f172a',
+              tonnage: '#2563eb',
+              qty: '#6366f1',
+              labelMuted: '#475569',
+            },
+    [isDark, isFlux]
   );
 
   const activeGudangLabel = useMemo(() => {

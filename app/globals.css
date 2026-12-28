@@ -433,3 +433,332 @@ html[data-theme="light"] main .bg-slate-50 {
   body { background: white; color: black; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
+
+/* ==========================================================================
+   UI #2 — FLUX BENTO THEME (Alabaster + Forest Pine + Vibrant Lime)
+   Activated via html[data-ui="flux"] without altering default UI #1 (neu).
+   ========================================================================== */
+html[data-ui="flux"],
+html[data-ui="flux"][data-theme="light"] {
+  --neu-bg: #f5f6f3;
+  --neu-surface: #ffffff;
+  --neu-surface-bright: #ffffff;
+  --neu-sidebar: #f0f2ed;
+  --neu-inset-bg: #eff1ec;
+  --neu-row-hover: #f6f8f4;
+
+  --neu-shadow-dark: rgba(17, 38, 33, 0.09);
+  --neu-shadow-light: rgba(255, 255, 255, 0.9);
+
+  --neu-shadow-raised: 0 1px 2px rgba(17, 38, 33, 0.03), 0 10px 26px -16px rgba(17, 38, 33, 0.11);
+  --neu-shadow-raised-hover: 0 2px 8px rgba(17, 38, 33, 0.06), 0 16px 32px -14px rgba(17, 38, 33, 0.15);
+  --neu-shadow-sm: 0 1px 2px rgba(17, 38, 33, 0.05);
+  --neu-shadow-xs: 0 1px 2px rgba(17, 38, 33, 0.04);
+  --neu-shadow-float: 0 16px 38px -10px rgba(17, 38, 33, 0.16), 0 2px 8px rgba(17, 38, 33, 0.05);
+
+  --neu-shadow-inset: none;
+  --neu-shadow-inset-sm: none;
+  --neu-shadow-inset-deep: inset 0 1px 2px rgba(17, 38, 33, 0.06);
+
+  --neu-border: #e6eae3;
+  --neu-border-subtle: #e9ede7;
+  --neu-divider: #ebefe9;
+
+  --neu-text: #111b17;
+  --neu-text-secondary: #3e4e47;
+  --neu-text-muted: #67766f;
+
+  --neu-accent: #18443c;
+  --neu-accent-hover: #11332d;
+  --neu-accent-soft: #eaf9de;
+  --neu-accent-border: #b8e892;
+
+  --neu-green: #166534;
+  --neu-green-bar: #8ae052;
+  --neu-green-soft: #eaf9de;
+
+  --neu-red: #dc2626;
+  --neu-red-bar: #ef4444;
+  --neu-red-soft: #fee2e2;
+
+  --neu-amber: #b45309;
+  --neu-amber-bar: #f59e0b;
+  --neu-amber-soft: #fef3c7;
+
+  --neu-purple: #18443c;
+  --neu-purple-bar: #286c5f;
+  --neu-purple-soft: #e3f1ee;
+
+  --neu-grid: rgba(24, 68, 60, 0.08);
+  --neu-tick: #67766f;
+  --neu-track: #edf0ea;
+
+  --flux-nav-tray: #ecefe9;
+  --flux-nav-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --flux-pill-active-bg: #18443c;
+  --flux-pill-active-text: #ffffff;
+  --flux-lime: #8ee254;
+  --flux-lime-deep: #78d23d;
+  --flux-lime-ink: #0f241c;
+}
+
+html[data-ui="flux"].dark,
+html[data-ui="flux"][data-theme="dark"] {
+  --neu-bg: #0d1412;
+  --neu-surface: #141e1b;
+  --neu-surface-bright: #1a2723;
+  --neu-sidebar: #101816;
+  --neu-inset-bg: #1a2622;
+  --neu-row-hover: #1b2824;
+
+  --neu-shadow-dark: rgba(0, 0, 0, 0.45);
+  --neu-shadow-light: rgba(255, 255, 255, 0.03);
+
+  --neu-shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 28px -16px rgba(0, 0, 0, 0.55);
+  --neu-shadow-raised-hover: 0 2px 8px rgba(0, 0, 0, 0.35), 0 16px 32px -12px rgba(0, 0, 0, 0.65);
+  --neu-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --neu-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --neu-shadow-float: 0 18px 42px -10px rgba(0, 0, 0, 0.7);
+
+  --neu-shadow-inset: none;
+  --neu-shadow-inset-sm: none;
+  --neu-shadow-inset-deep: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --neu-border: #22332d;
+  --neu-border-subtle: #243630;
+  --neu-divider: #1f2f2a;
+
+  --neu-text: #eef5f1;
+  --neu-text-secondary: #b9ccc3;
+  --neu-text-muted: #82998f;
+
+  --neu-accent: #8ee254;
+  --neu-accent-hover: #a2eb6f;
+  --neu-accent-soft: rgba(142, 226, 84, 0.14);
+  --neu-accent-border: rgba(142, 226, 84, 0.35);
+
+  --neu-green: #8ee254;
+  --neu-green-bar: #8ee254;
+  --neu-green-soft: rgba(142, 226, 84, 0.14);
+
+  --neu-red: #f87171;
+  --neu-red-bar: #fb7185;
+  --neu-red-soft: rgba(248, 113, 113, 0.15);
+
+  --neu-amber: #fbbf24;
+  --neu-amber-bar: #f59e0b;
+  --neu-amber-soft: rgba(251, 191, 36, 0.15);
+
+  --neu-purple: #5eead4;
+  --neu-purple-bar: #2dd4bf;
+  --neu-purple-soft: rgba(45, 212, 191, 0.14);
+
+  --neu-grid: rgba(255, 255, 255, 0.06);
+  --neu-tick: #839a90;
+  --neu-track: #1b2824;
+
+  --flux-nav-tray: #15211d;
+  --flux-nav-shadow: none;
+  --flux-pill-active-bg: #8ee254;
+  --flux-pill-active-text: #0b1b15;
+  --flux-lime: #8ee254;
+  --flux-lime-deep: #6cc833;
+  --flux-lime-ink: #0b1a14;
+}
+
+/* Flux Surface Primitives (Flat Crisp Bento Cards + Pill Controls) */
+html[data-ui="flux"] .neu-card,
+html[data-ui="flux"] .glass-card,
+html[data-ui="flux"] .mb-card {
+  border-radius: 1.5rem;
+  border-color: var(--neu-border);
+  box-shadow: var(--neu-shadow-raised);
+}
+
+html[data-ui="flux"] .neu-card-sm {
+  border-radius: 1.125rem;
+  border-color: var(--neu-border);
+  box-shadow: var(--neu-shadow-sm);
+}
+
+html[data-ui="flux"] .neu-inset,
+html[data-ui="flux"] .neu-inset-sm,
+html[data-ui="flux"] .glass-pill {
+  border: 1px solid var(--neu-border);
+  box-shadow: none;
+}
+
+html[data-ui="flux"] .neu-input {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: none;
+}
+
+html[data-ui="flux"] .neu-input:focus {
+  border-color: var(--neu-accent);
+  box-shadow: 0 0 0 3px var(--neu-accent-soft);
+}
+
+html[data-ui="flux"] .neu-btn {
+  border-radius: 9999px;
+  border-color: var(--neu-border);
+  box-shadow: var(--neu-shadow-xs);
+}
+
+html[data-ui="flux"] .neu-btn:hover {
+  background: var(--neu-row-hover);
+  border-color: var(--neu-accent-border);
+  box-shadow: var(--neu-shadow-sm);
+}
+
+html[data-ui="flux"] .neu-btn-primary {
+  background: #18443c;
+  border: 1px solid #18443c;
+  color: #ffffff;
+  border-radius: 9999px;
+  box-shadow: 0 6px 16px -6px rgba(24, 68, 60, 0.45);
+}
+
+html[data-ui="flux"] .neu-btn-primary:hover {
+  background: #12342e;
+  border-color: #12342e;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 20px -8px rgba(24, 68, 60, 0.52);
+}
+
+html[data-ui="flux"].dark .neu-btn-primary,
+html[data-ui="flux"][data-theme="dark"] .neu-btn-primary {
+  background: #8ee254;
+  border-color: #8ee254;
+  color: #0b1b15;
+  box-shadow: 0 6px 18px -6px rgba(142, 226, 84, 0.42);
+}
+
+html[data-ui="flux"].dark .neu-btn-primary:hover,
+html[data-ui="flux"][data-theme="dark"] .neu-btn-primary:hover {
+  background: #9feb69;
+  border-color: #9feb69;
+}
+
+html[data-ui="flux"] .neu-chip {
+  background: var(--neu-accent-soft);
+  color: var(--neu-accent);
+  border: 1px solid var(--neu-accent-border);
+  box-shadow: none;
+}
+
+html[data-ui="flux"] .neu-icon-well,
+html[data-ui="flux"] .neu-icon-inset {
+  border: 1px solid var(--neu-border);
+  box-shadow: none;
+}
+
+html[data-ui="flux"] .neu-logo-well {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border);
+  box-shadow: var(--neu-shadow-sm);
+}
+
+/* Signature Flux Bento Dashboard Hero Layout (Floating KPI Cards + Lime Hero Card) */
+html[data-ui="flux"] [data-purpose="dashboard-hero-header"] {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+html[data-ui="flux"] [data-flux-band="header"] {
+  padding: 0.15rem 0.25rem;
+  border-bottom: none;
+}
+
+html[data-ui="flux"] [data-flux-band="kpis"] {
+  gap: 1rem;
+  border: none !important;
+}
+
+html[data-ui="flux"] [data-flux-band="kpis"] > * {
+  background: var(--neu-surface);
+  border: 1px solid var(--neu-border) !important;
+  border-radius: 1.5rem;
+  box-shadow: var(--neu-shadow-raised);
+  padding: 1.35rem 1.45rem;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html[data-ui="flux"] [data-flux-band="kpis"] > button:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--neu-shadow-raised-hover);
+  border-color: var(--neu-accent-border) !important;
+}
+
+/* Signature Lime Hero Tile (FluxCRM Revenue-style Accent Card) */
+html[data-ui="flux"] [data-flux-hero="primary"] {
+  background: linear-gradient(135deg, #98ec5d 0%, #83dc47 62%, #79d23d 100%) !important;
+  border-color: rgba(114, 204, 54, 0.65) !important;
+  box-shadow: 0 12px 30px -14px rgba(102, 192, 42, 0.62) !important;
+  color: #0f241c !important;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    125deg,
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0.04) 46%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  pointer-events: none;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"] > * {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"] * {
+  color: #0f241c !important;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"] .text-\[var\(--neu-text-muted\)\] {
+  opacity: 0.78;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"] .text-\[var\(--neu-accent\)\] {
+  background: rgba(255, 255, 255, 0.78);
+  color: #0f241c !important;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  font-weight: 700;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"] .bg-\[var\(--neu-green-bar\)\] {
+  background-color: #18443c !important;
+}
+
+html[data-ui="flux"] [data-flux-hero="primary"]:hover {
+  box-shadow: 0 16px 34px -12px rgba(102, 192, 42, 0.75) !important;
+}
+
+html[data-ui="flux"].dark [data-flux-hero="primary"],
+html[data-ui="flux"][data-theme="dark"] [data-flux-hero="primary"] {
+  background: linear-gradient(135deg, #86df4a 0%, #68c130 100%) !important;
+  border-color: rgba(142, 226, 84, 0.55) !important;
+  box-shadow: 0 12px 30px -12px rgba(122, 211, 62, 0.42) !important;
+}
+
+html[data-ui="flux"] [data-flux-band="strip"] {
+  background: var(--neu-surface) !important;
+  border: 1px solid var(--neu-border) !important;
+  border-radius: 1.25rem;
+  box-shadow: var(--neu-shadow-raised);
+}

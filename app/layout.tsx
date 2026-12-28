@@ -39,6 +39,8 @@ const themeInitScript = `
     document.documentElement.dataset.theme = mode;
     if (mode === 'dark') document.documentElement.classList.add('dark');
     else document.documentElement.classList.remove('dark');
+    var ui = localStorage.getItem('spindo-ui-style');
+    document.documentElement.dataset.ui = (ui === 'flux') ? 'flux' : 'neu';
   } catch (e) {}
 })();
 `;

@@ -92,6 +92,10 @@ function buildInjectedHeaderElement(
     cardShadow: string;
     text: string;
     textMuted: string;
+    accentBg: string;
+    accentText: string;
+    accentLabel: string;
+    cardRadius: string;
   },
   useCssVars: boolean
 ): HTMLElement {
@@ -100,7 +104,7 @@ function buildInjectedHeaderElement(
   header.style.background = useCssVars ? 'var(--neu-surface)' : palette.surface;
   header.style.border = `1px solid ${useCssVars ? 'var(--neu-border)' : palette.border}`;
   header.style.marginBottom = '20px';
-  header.style.borderRadius = '20px';
+  header.style.borderRadius = palette.cardRadius;
   header.style.display = 'flex';
   header.style.justifyContent = 'space-between';
   header.style.alignItems = 'center';
@@ -116,11 +120,11 @@ function buildInjectedHeaderElement(
 
   header.innerHTML = `
     <div style="display: flex; align-items: center; gap: 14px;">
-      <div style="width: 44px; height: 44px; border-radius: 14px; background: linear-gradient(135deg, #3b82f6, #2563eb); color: white; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px;">
+      <div style="width: 44px; height: 44px; border-radius: 14px; background: ${palette.accentBg}; color: ${palette.accentText}; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px;">
         SP
       </div>
       <div>
-        <div style="font-size: 10px; font-weight: 700; color: #3b82f6; letter-spacing: 0.06em; text-transform: uppercase;">
+        <div style="font-size: 10px; font-weight: 700; color: ${palette.accentLabel}; letter-spacing: 0.06em; text-transform: uppercase;">
           PT STEEL PIPE INDUSTRY OF INDONESIA TBK
         </div>
         <div style="font-size: 18px; font-weight: 800; color: ${textColor}; margin-top: 2px;">
@@ -141,7 +145,47 @@ function buildInjectedHeaderElement(
   return header;
 }
 
-function getCapturePalette(isDark: boolean) {
+function getCapturePalette(isDark: boolean, isFlux: boolean) {
+  if (isFlux) {
+    return isDark
+      ? {
+          bg: '#0d1412',
+          surface: '#141e1b',
+          insetBg: '#1a2622',
+          border: '#22332d',
+          borderSubtle: '#243630',
+          bevelTop: '#243630',
+          bevelBottom: '#243630',
+          cardShadow: '0 1px 2px rgba(0, 0, 0, 0.25), 0 12px 28px -16px rgba(0, 0, 0, 0.55)',
+          smShadow: '0 1px 2px rgba(0, 0, 0, 0.28)',
+          text: '#eef5f1',
+          textMuted: '#82998f',
+          grid: 'rgba(255, 255, 255, 0.06)',
+          accentBg: '#8ee254',
+          accentText: '#0b1b15',
+          accentLabel: '#8ee254',
+          cardRadius: '24px',
+        }
+      : {
+          bg: '#f5f6f3',
+          surface: '#ffffff',
+          insetBg: '#eff1ec',
+          border: '#e6eae3',
+          borderSubtle: '#e9ede7',
+          bevelTop: '#e6eae3',
+          bevelBottom: '#e6eae3',
+          cardShadow: '0 1px 2px rgba(17, 38, 33, 0.03), 0 10px 26px -16px rgba(17, 38, 33, 0.11)',
+          smShadow: '0 1px 2px rgba(17, 38, 33, 0.05)',
+          text: '#111b17',
+          textMuted: '#67766f',
+          grid: 'rgba(24, 68, 60, 0.08)',
+          accentBg: '#18443c',
+          accentText: '#95e85a',
+          accentLabel: '#18443c',
+          cardRadius: '24px',
+        };
+  }
+
   return isDark
     ? {
         bg: '#1c2028',
@@ -156,6 +200,10 @@ function getCapturePalette(isDark: boolean) {
         text: '#eef3fb',
         textMuted: '#93a2bc',
         grid: 'rgba(255, 255, 255, 0.07)',
+        accentBg: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+        accentText: '#ffffff',
+        accentLabel: '#60a5fa',
+        cardRadius: '20px',
       }
     : {
         bg: '#e6ecf4',
@@ -170,23 +218,28 @@ function getCapturePalette(isDark: boolean) {
         text: '#182132',
         textMuted: '#4e5d75',
         grid: 'rgba(148, 163, 184, 0.28)',
+        accentBg: 'linear-gradient(135deg, #3b82f6, #2563eb)',
+        accentText: '#ffffff',
+        accentLabel: '#3b82f6',
+        cardRadius: '20px',
       };
 }
 
 /**
  * Primary engine: captures via browser-native SVG <foreignObject> with inlined CSS & fonts.
- * Preserves 100% real Light/Dark Neumorphic inset/extruded shadows, fonts, gradients, and layout
+ * Preserves 100% real Light/Dark Neumorphic and Flux Bento styles, fonts, gradients, and layout
  * with zero html2canvas text-truncation or bezel distortion.
  */
 async function captureWithForeignObject(
   element: HTMLElement,
   options: CopyDashboardOptions,
   isDark: boolean,
+  isFlux: boolean,
   targetWidth: number,
   requestedScale: number
 ): Promise<HTMLCanvasElement> {
   const allCss = await getInlinedDocumentCss();
-  const palette = getCapturePalette(isDark);
+  const palette = getCapturePalette(isDark, isFlux);
   const bg = options.backgroundColor ?? palette.bg;
 
   const sandbox = document.createElement('div');
@@ -285,12 +338,13 @@ async function captureWithForeignObject(
       }
     }
 
-    // Wrap inside <html data-theme="..." class="..."><body class="..."><main> so every selector
-    // in globals.css (including `html.dark main ...`, `:root`, `body`, and next/font classes) matches 100%.
+    // Wrap inside <html data-theme="..." data-ui="..." class="..."><body class="..."><main> so every selector
+    // in globals.css (including `html.dark main ...`, `html[data-ui="flux"]`, `:root`, `body`, and next/font classes) matches 100%.
     const htmlRoot = document.createElement('html');
     htmlRoot.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
     htmlRoot.className = document.documentElement.className;
     htmlRoot.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    htmlRoot.setAttribute('data-ui', isFlux ? 'flux' : 'neu');
 
     const rootComputed = window.getComputedStyle(document.documentElement);
     const fontJakarta = rootComputed.getPropertyValue('--font-jakarta');
@@ -403,11 +457,12 @@ async function captureWithHtml2Canvas(
   element: HTMLElement,
   options: CopyDashboardOptions,
   isDark: boolean,
+  isFlux: boolean,
   targetWidth: number,
   scale: number
 ): Promise<HTMLCanvasElement> {
   const html2canvas = (await import('html2canvas-pro')).default;
-  const palette = getCapturePalette(isDark);
+  const palette = getCapturePalette(isDark, isFlux);
   const backgroundColor = options.backgroundColor ?? palette.bg;
 
   return html2canvas(element, {
@@ -422,6 +477,7 @@ async function captureWithHtml2Canvas(
     imageSmoothingQuality: 'high',
     onclone: (clonedDoc, clonedElement) => {
       clonedDoc.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+      clonedDoc.documentElement.dataset.ui = isFlux ? 'flux' : 'neu';
       if (isDark) {
         clonedDoc.documentElement.classList.add('dark');
       } else {
@@ -442,13 +498,24 @@ async function captureWithHtml2Canvas(
           -webkit-backdrop-filter: none !important;
         }
 
-        /* Extruded cards: keep authentic Light/Dark dual-shadow Neumorphism */
-        .neu-card,
+        /* Extruded / Bento cards: keep active theme styling without clobbering Flux hero wrapper */
+        .neu-card:not([data-purpose="dashboard-hero-header"]),
         .glass-card,
         .mb-card {
           background: ${palette.surface} !important;
           border: 1px solid ${palette.border} !important;
           box-shadow: ${palette.cardShadow} !important;
+          ${isFlux ? 'border-radius: 1.5rem !important;' : ''}
+        }
+
+        ${
+          !isFlux
+            ? `[data-purpose="dashboard-hero-header"] {
+          background: ${palette.surface} !important;
+          border: 1px solid ${palette.border} !important;
+          box-shadow: ${palette.cardShadow} !important;
+        }`
+            : ''
         }
 
         .neu-card-sm,
@@ -492,7 +559,7 @@ async function captureWithHtml2Canvas(
         .neu-inset-sm.rounded-full.p-0\\.5 {
           padding: 0 !important;
           border: 1px solid ${palette.borderSubtle} !important;
-          background: ${isDark ? '#151922' : '#d9e1ec'} !important;
+          background: ${isFlux ? (isDark ? '#1b2824' : '#edf0ea') : isDark ? '#151922' : '#d9e1ec'} !important;
           box-shadow: none !important;
         }
 
@@ -561,16 +628,17 @@ export async function copyDashboardToClipboard(
     const isDark =
       document.documentElement.classList.contains('dark') ||
       document.documentElement.dataset.theme === 'dark';
+    const isFlux = document.documentElement.dataset.ui === 'flux';
 
     const scale = options.scale ?? 2;
     const targetWidth = 1480;
 
     let canvas: HTMLCanvasElement;
     try {
-      canvas = await captureWithForeignObject(element, options, isDark, targetWidth, scale);
+      canvas = await captureWithForeignObject(element, options, isDark, isFlux, targetWidth, scale);
     } catch (foErr) {
       console.warn('SVG foreignObject capture fallback to html2canvas-pro:', foErr);
-      canvas = await captureWithHtml2Canvas(element, options, isDark, targetWidth, scale);
+      canvas = await captureWithHtml2Canvas(element, options, isDark, isFlux, targetWidth, scale);
     }
 
     const dataUrl = canvas.toDataURL('image/png');

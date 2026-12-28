@@ -1,125 +1,42 @@
 "use client";
 
-import React, { useCallback, useMemo } from "react";
+import React, { useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import spindoLogo from "@/app/icon.png";
 import { usePathname } from "next/navigation";
 import {
-  LayoutDashboard,
-  FileUp,
-  Settings,
   LogOut,
   ChevronRight,
   ChevronLeft,
   ShieldCheck,
-  ClipboardList,
-  ClipboardCheck,
-  Wrench,
-  Truck,
-  Award,
 } from "lucide-react";
 import { signOut, useSession } from "next-auth/react";
 import { cn } from "@/lib/utils";
 import { GUDANG_LIST } from "@/lib/gudang";
+import {
+  getVisibleNavSections,
+  isNavItemActive,
+  isRepairUser,
+  type MenuItem,
+} from "@/lib/navigation";
 import { useSidebar } from "./SidebarContext";
-
-interface MenuItem {
-  name: string;
-  href: string;
-  icon: React.ElementType;
-  moduleId?: string;
-}
-
-interface NavSection {
-  id: string;
-  label: string;
-  items: MenuItem[];
-}
-
-const NAV_SECTIONS: NavSection[] = [
-  {
-    id: "operasional",
-    label: "Operasional",
-    items: [
-      { name: "Dashboard", href: "/", icon: LayoutDashboard, moduleId: "dashboard" },
-      { name: "Delivery Performance", href: "/delivery-performance", icon: Truck, moduleId: "delivery-performance" },
-      { name: "Repair & Packing", href: "/repair-packing", icon: Wrench, moduleId: "repair-packing" },
-      { name: "Data Pipa NC", href: "/pipa-nc", icon: ClipboardList, moduleId: "pipa-nc" },
-    ],
-  },
-  {
-    id: "audit-kinerja",
-    label: "Audit & Kinerja",
-    items: [
-      { name: "Audit SLoc", href: "/audit-sloc", icon: ClipboardCheck, moduleId: "audit-sloc" },
-      { name: "Penilaian KPI", href: "/kpi", icon: Award, moduleId: "kpi" },
-      { name: "Upload Data", href: "/upload", icon: FileUp, moduleId: "upload" },
-    ],
-  },
-  {
-    id: "sistem",
-    label: "Sistem",
-    items: [
-      { name: "Settings", href: "/settings", icon: Settings, moduleId: "settings" },
-    ],
-  },
-];
 
 export default function Sidebar() {
   const pathname = usePathname();
   const { data: session } = useSession();
   const { isOpen, toggle } = useSidebar();
 
-  const userRole = session?.user?.role?.toLowerCase() || "";
-  const isAdmin = userRole === "admin";
-  const rawPerms = session?.user?.permissions;
-  const userPerms = useMemo(() => rawPerms ?? [], [rawPerms]);
-  const isRepairRole =
-    userRole === "repair" ||
-    userRole === "rep" ||
-    userRole.includes("repair") ||
-    (!userPerms.includes("dashboard") && userPerms.includes("repair-packing"));
-
-  const canAccess = useCallback(
-    (item: MenuItem) => {
-      if (isAdmin) return true;
-      if (!item.moduleId) return true;
-      return userPerms.includes(item.moduleId);
-    },
-    [isAdmin, userPerms]
+  const isRepairRole = useMemo(() => isRepairUser(session), [session]);
+  const visibleSections = useMemo(
+    () => getVisibleNavSections(session),
+    [session]
   );
-
-  const visibleSections = useMemo(() => {
-    if (!session) return [];
-    return NAV_SECTIONS.map((section) => {
-      let items = section.items.filter(canAccess);
-      if (isRepairRole && section.id === "operasional") {
-        items = items
-          .map((it) =>
-            it.moduleId === "repair-packing" ? { ...it, name: "Dashboard Repair" } : it
-          )
-          .sort((a, b) => {
-            if (a.moduleId === "repair-packing") return -1;
-            if (b.moduleId === "repair-packing") return 1;
-            return 0;
-          });
-      }
-      return { ...section, items };
-    }).filter((section) => section.items.length > 0);
-  }, [session, canAccess, isRepairRole]);
 
   if (!session) return null;
 
   const renderMenuItem = (item: MenuItem) => {
-    const isActive =
-      pathname === item.href ||
-      (item.href !== "/" && pathname.startsWith(`${item.href}/`)) ||
-      (item.href === "/settings" &&
-        (pathname === "/admin/users" ||
-          pathname.startsWith("/admin/users/") ||
-          pathname === "/admin/roles" ||
-          pathname.startsWith("/admin/roles/")));
+    const isActive = isNavItemActive(pathname, item);
     return (
       <Link
         key={item.href}

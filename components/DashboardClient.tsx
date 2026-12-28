@@ -1034,7 +1034,7 @@ export default function Home() {
               {/* ─── Block 1: Unified Executive Summary Panel ─── */}
               <section className="neu-card overflow-hidden" data-purpose="dashboard-hero-header">
                 {/* Row A: Header Band */}
-                <div className="px-5 py-4 sm:px-6 border-b border-[var(--neu-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div data-flux-band="header" className="px-5 py-4 sm:px-6 border-b border-[var(--neu-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5">
                     <div className="w-10 h-10 rounded-xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center font-mono font-extrabold text-xs shrink-0">
                       {selectedGudang ? `G${selectedGudang}` : (isMerger ? 'MG' : sessionGudang ? `G${sessionGudang}` : 'ALL')}
@@ -1066,9 +1066,10 @@ export default function Home() {
                 </div>
 
                 {/* Row B: Primary KPI 4-Column Band */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--neu-divider)]">
+                <div data-flux-band="kpis" className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[var(--neu-divider)]">
                   <button
                     type="button"
+                    data-flux-hero="primary"
                     onClick={handleInboundClick}
                     className="px-5 py-4 flex flex-col justify-between gap-1 text-left hover:bg-[var(--neu-row-hover)]/60 transition-colors cursor-pointer"
                   >
@@ -1149,7 +1150,7 @@ export default function Home() {
                 </div>
 
                 {/* Row C: Condensed 1-Line Pipa NC Strip */}
-                <div className="px-5 py-3 sm:px-6 border-t border-[var(--neu-divider)] bg-[var(--neu-row-hover)]/45 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs">
+                <div data-flux-band="strip" className="px-5 py-3 sm:px-6 border-t border-[var(--neu-divider)] bg-[var(--neu-row-hover)]/45 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />

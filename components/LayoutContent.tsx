@@ -2,16 +2,30 @@
 
 import { usePathname } from "next/navigation";
 import { useSidebar } from "./SidebarContext";
+import { useTheme } from "./ThemeProvider";
 import Sidebar from "./Sidebar";
+import FluxTopNav from "./FluxTopNav";
 import type { ReactNode } from "react";
 
 export default function LayoutContent({ children }: { children: ReactNode }) {
   const { isOpen } = useSidebar();
+  const { isFlux } = useTheme();
   const pathname = usePathname();
   const isAuthPage = pathname === "/login";
 
   if (isAuthPage) {
     return <>{children}</>;
+  }
+
+  if (isFlux) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[var(--neu-bg)]">
+        <FluxTopNav />
+        <main className="flex-1 w-full">
+          {children}
+        </main>
+      </div>
+    );
   }
 
   return (

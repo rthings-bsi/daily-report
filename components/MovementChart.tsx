@@ -36,7 +36,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
   endDate = '',
   selectedShift = null,
 }) => {
-  const { isDark } = useTheme();
+  const { isDark, isFlux } = useTheme();
   const [trendData, setTrendData] = React.useState<TrendItem[] | null>(null);
 
   React.useEffect(() => {
@@ -243,7 +243,29 @@ export const MovementChart: React.FC<MovementChartProps> = ({
     return { totalMasuk, totalKeluar, net };
   }, [chartDailyData]);
 
-  const colors = isDark
+  const colors = isFlux
+    ? isDark
+      ? {
+          inBar: '#8ee254',
+          outBar: '#2d7a6b',
+          netLine: '#b7f28a',
+          grid: 'rgba(255, 255, 255, 0.06)',
+          axis: 'rgba(255, 255, 255, 0.12)',
+          tick: '#839a90',
+          dotFill: '#141e1b',
+          cursor: 'rgba(142, 226, 84, 0.10)',
+        }
+      : {
+          inBar: '#8ae052',
+          outBar: '#18443c',
+          netLine: '#2c7466',
+          grid: 'rgba(24, 68, 60, 0.08)',
+          axis: 'rgba(24, 68, 60, 0.14)',
+          tick: '#67766f',
+          dotFill: '#ffffff',
+          cursor: 'rgba(138, 224, 82, 0.14)',
+        }
+    : isDark
     ? {
         inBar: '#34d399',
         outBar: '#fb7185',
