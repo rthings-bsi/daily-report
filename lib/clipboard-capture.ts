@@ -321,8 +321,8 @@ async function captureWithForeignObject(
       }
     });
 
-    // Remove interactive UI elements that don't belong in a static export (scripts / floating chatbots)
-    clone.querySelectorAll('script').forEach((s) => s.remove());
+    // Remove interactive UI elements that don't belong in a static export (scripts / toolbars / floating chatbots)
+    clone.querySelectorAll('script, [data-capture-ignore="true"]').forEach((el) => el.remove());
 
     if (options.headerTitle) {
       const hasHeroHeader = clone.querySelector('[data-purpose="dashboard-hero-header"]');
@@ -483,6 +483,8 @@ async function captureWithHtml2Canvas(
       } else {
         clonedDoc.documentElement.classList.remove('dark');
       }
+
+      clonedElement.querySelectorAll('[data-capture-ignore="true"]').forEach((el) => el.remove());
 
       clonedElement.style.width = `${targetWidth}px`;
       clonedElement.style.maxWidth = `${targetWidth}px`;

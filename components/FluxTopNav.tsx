@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
@@ -10,8 +10,31 @@ import spindoLogo from "@/app/icon.png";
 import { cn } from "@/lib/utils";
 import { GUDANG_LIST } from "@/lib/gudang";
 import { getVisibleNavSections, isNavItemActive, isRepairUser } from "@/lib/navigation";
-import { ThemeToggle } from "./ThemeToggle";
-import { UiStyleToggle } from "./UiStyleToggle";
+import { AppearanceToggle } from "./AppearanceToggle";
+
+let slotEl: HTMLElement | null = null;
+const slotListeners = new Set<() => void>();
+
+function setSlotEl(el: HTMLElement | null) {
+  if (slotEl === el) return;
+  slotEl = el;
+  slotListeners.forEach((cb) => cb());
+}
+
+function subscribeSlot(cb: () => void) {
+  slotListeners.add(cb);
+  return () => {
+    slotListeners.delete(cb);
+  };
+}
+
+export function useFluxTopbarSlot(): HTMLElement | null {
+  return useSyncExternalStore(
+    subscribeSlot,
+    () => slotEl,
+    () => null
+  );
+}
 
 export default function FluxTopNav() {
   const pathname = usePathname();
@@ -78,7 +101,7 @@ export default function FluxTopNav() {
         {/* ─── Center: Floating Pill Navigation Tray ─── */}
         <nav
           aria-label="Navigasi utama"
-          className="hidden lg:flex items-center gap-0.5 p-1 rounded-full bg-[var(--flux-nav-tray)] border border-[var(--neu-border)] shadow-[var(--flux-nav-shadow)] max-w-full overflow-x-auto no-scrollbar"
+          className="hidden lg:flex items-center gap-0.5 p-1 rounded-full bg-[var(--flux-nav-tray)] border border-[var(--neu-border)] shadow-[var(--flux-nav-shadow)] min-w-0 overflow-x-auto no-scrollbar"
         >
           {flatItems.map((item) => {
             const active = isNavItemActive(pathname, item);
@@ -90,7 +113,7 @@ export default function FluxTopNav() {
                 prefetch={true}
                 title={item.name}
                 className={cn(
-                  "inline-flex items-center gap-1.5 px-3 xl:px-3.5 py-1.5 rounded-full text-[12px] xl:text-[12.5px] whitespace-nowrap transition-all duration-200 select-none",
+                  "inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full text-[12px] whitespace-nowrap transition-all duration-200 select-none shrink-0",
                   active
                     ? "bg-[var(--flux-pill-active-bg)] text-[var(--flux-pill-active-text)] font-bold shadow-xs"
                     : "text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)] hover:bg-[var(--neu-surface)]/80 font-semibold"
@@ -103,10 +126,10 @@ export default function FluxTopNav() {
           })}
         </nav>
 
-        {/* ─── Right: UI Switcher + Dark/Light + User Profile Pill ─── */}
+        {/* ─── Right: Page Actions Slot + Appearance Toggle + User Profile Pill ─── */}
         <div className="flex items-center gap-2 shrink-0">
-          <UiStyleToggle compact />
-          <ThemeToggle />
+          <div ref={setSlotEl} className="flex items-center gap-2 shrink-0 empty:hidden" />
+          <AppearanceToggle />
 
           <div className="hidden sm:flex items-center gap-2 pl-1.5 pr-1.5 py-1 rounded-full bg-[var(--neu-surface)] border border-[var(--neu-border)] shadow-[var(--neu-shadow-xs)]">
             <div className="relative h-7 w-7 rounded-full bg-[#18443c] text-[#95e85a] flex items-center justify-center font-extrabold text-[11px] shrink-0">

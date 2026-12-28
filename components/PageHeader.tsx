@@ -6,8 +6,7 @@ import { motion } from 'framer-motion';
 import { Menu } from 'lucide-react';
 import { useSidebar } from './SidebarContext';
 import { useTheme } from './ThemeProvider';
-import { ThemeToggle } from './ThemeToggle';
-import { UiStyleToggle } from './UiStyleToggle';
+import { AppearanceToggle } from './AppearanceToggle';
 
 interface PageHeaderProps {
   icon: React.ElementType;
@@ -39,7 +38,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         transition={{ duration: 0.22, ease }}
         className={cn('w-full pt-5 pb-1', className)}
       >
-        <div className="max-w-[1700px] mx-auto px-3 sm:px-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div className="max-w-[1700px] mx-auto px-3 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-[24px] sm:text-[28px] font-extrabold text-[var(--neu-text)] tracking-tight leading-tight truncate">
               {title}
@@ -104,11 +103,10 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           </div>
         </div>
 
-        {/* ─── Right: Actions + UI Switcher + Dark/Light Switch ─── */}
+        {/* ─── Right: Actions + Appearance Toggle ─── */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           {children}
-          <UiStyleToggle />
-          <ThemeToggle />
+          <AppearanceToggle />
         </div>
       </div>
     </motion.header>

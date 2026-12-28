@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { FileUp, LayoutDashboard, TrendingUp, Upload, Check, X, Filter, Copy, Loader2, AlertCircle, Download } from 'lucide-react';
 import { copyDashboardToClipboard } from '@/lib/clipboard-capture';
 import { useRouter } from 'next/navigation';
@@ -18,6 +19,8 @@ import { WorkCenterBreakdown } from '@/components/WorkCenterBreakdown';
 import { StockReport, StockReportSummary } from '@/components/StockReport';
 import { StockClassificationSection } from '@/components/StockClassificationSection';
 import { PageHeader } from '@/components/PageHeader';
+import { useFluxTopbarSlot } from '@/components/FluxTopNav';
+import { useTheme } from '@/components/ThemeProvider';
 import { motion, AnimatePresence } from 'framer-motion';
 import { signOut, useSession } from 'next-auth/react';
 import dynamic from 'next/dynamic';
@@ -92,7 +95,28 @@ export default function Home() {
   const [selectedGudang, setSelectedGudang] = useState<number | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const { isFlux } = useTheme();
+  const fluxTopbarSlot = useFluxTopbarSlot();
+  const filterRef = useRef<HTMLDivElement>(null);
   const [selectedShift, setSelectedShift] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(e.target as Node)) {
+        setFilterOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFilterOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [filterOpen]);
   const [history, setHistory] = useState<HistorySession[]>([]);
   const sessionGudang = useMemo(() => getUserGudang(session?.user?.name), [session]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -813,137 +837,132 @@ export default function Home() {
     );
   }
 
-  // ─── Dashboard / Report ───
-  return (
-    <div className="min-h-screen bg-[var(--neu-bg)] text-[var(--neu-text)] font-sans transition-colors duration-200">
-      <PageHeader icon={LayoutDashboard} title="Warehouse" subtitle="Dashboard gudang SPINDO" className="print:hidden">
+  const dashboardActions = (
+    <>
+      {/* ─── Collapsible Neumorphic / Flux Filter Control ─── */}
+      <div ref={filterRef} className="relative">
+        <button
+          type="button"
+          onClick={() => setFilterOpen(!filterOpen)}
+          className={`h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} inline-flex items-center gap-1.5 text-[12px] font-bold transition-neu cursor-pointer ${
+            selectedGudang || startDate || endDate || selectedShift !== null
+              ? 'neu-btn-primary'
+              : 'neu-btn text-[var(--neu-text-secondary)]'
+          }`}
+          title="Filter"
+        >
+          <Filter size={13} strokeWidth={2.2} className="shrink-0" />
+          <span className={isFlux ? 'hidden xl:inline' : 'hidden lg:inline'}>Filter</span>
+          {(selectedGudang || startDate || endDate || selectedShift !== null) && (
+            <span className="w-4 h-4 rounded-full bg-white/25 flex items-center justify-center font-mono text-[9.5px] font-bold">
+              {(selectedGudang ? 1 : 0) + ((startDate || endDate) ? 1 : 0) + (selectedShift !== null ? 1 : 0)}
+            </span>
+          )}
+        </button>
 
-        {/* ─── Collapsible Neumorphic Filter Control ─── */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setFilterOpen(!filterOpen)}
-            className={`h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl text-[12px] font-bold transition-neu cursor-pointer ${
-              selectedGudang || startDate || endDate || selectedShift !== null
-                ? 'neu-btn-primary'
-                : 'neu-btn text-[var(--neu-text-secondary)]'
-            }`}
-            title="Filter"
-          >
-            <Filter size={13} strokeWidth={2.2} className="shrink-0" />
-            <span className="hidden lg:inline">Filter</span>
-            {(selectedGudang || startDate || endDate || selectedShift !== null) && (
-              <span className="w-4 h-4 rounded-full bg-white/25 flex items-center justify-center font-mono text-[9.5px] font-bold">
-                {(selectedGudang ? 1 : 0) + ((startDate || endDate) ? 1 : 0) + (selectedShift !== null ? 1 : 0)}
-              </span>
-            )}
-          </button>
+        {filterOpen && (
+            <div className="absolute right-0 top-full mt-2.5 z-50 neu-float p-4 min-w-[295px] space-y-4">
+              <p className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
+                Filter Parameter
+              </p>
 
-          {filterOpen && (
-            <>
-              <div className="fixed inset-0 z-40" onClick={() => setFilterOpen(false)} />
-              <div className="absolute right-0 top-full mt-2.5 z-50 neu-float p-4 min-w-[295px] space-y-4">
-                <p className="font-mono text-[10px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
-                  Filter Parameter
-                </p>
-
-                {canFilterGudang && (
-                  <div>
-                    <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] mb-1.5 block">Gudang</label>
-                    <select
-                      value={selectedGudang ?? ''}
-                      onChange={e => setSelectedGudang(e.target.value ? Number(e.target.value) : null)}
-                      className="neu-input w-full h-9.5 text-[12px] font-semibold rounded-xl px-3 cursor-pointer"
-                    >
-                      <option value="">{isMerger ? 'Semua Gudang Terhubung' : 'Semua Gudang'}</option>
-                      {(isMerger ? mergerGudangIds : Array.from({ length: 14 }, (_, i) => i + 1)).map(n => (
-                        <option key={n} value={n}>Gudang {n}</option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
+              {canFilterGudang && (
                 <div>
-                  <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] mb-1.5 block">Rentang Tanggal</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={e => setStartDate(e.target.value)}
-                      className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
-                    />
-                    <span className="text-xs text-[var(--neu-text-muted)] font-bold">-</span>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={e => setEndDate(e.target.value)}
-                      className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
-                    />
-                  </div>
-                </div>
-
-                {/* ─── Shift Kerja Filter ─── */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] block">Shift Kerja</label>
-                    <span className="font-mono text-[9.5px] text-[var(--neu-text-muted)]">Entered at (SAP)</span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1 p-1 neu-inset-sm rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedShift(null)}
-                      className={`h-7.5 rounded-lg text-[11px] font-bold transition-neu cursor-pointer ${
-                        selectedShift === null
-                          ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
-                          : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
-                      }`}
-                    >
-                      Semua
-                    </button>
-                    {[
-                      { num: 1, label: 'Shift 1', title: '07:00 - 15:00' },
-                      { num: 2, label: 'Shift 2', title: '15:00 - 23:00' },
-                      { num: 3, label: 'Shift 3', title: '23:00 - 07:00' },
-                    ].map(s => (
-                      <button
-                        key={s.num}
-                        type="button"
-                        onClick={() => setSelectedShift(s.num)}
-                        className={`h-7.5 rounded-lg text-[11px] font-bold transition-neu flex items-center justify-center cursor-pointer ${
-                          selectedShift === s.num
-                            ? 'neu-btn-primary'
-                            : 'text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
-                        }`}
-                        title={s.title}
-                      >
-                        {s.label}
-                      </button>
+                  <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] mb-1.5 block">Gudang</label>
+                  <select
+                    value={selectedGudang ?? ''}
+                    onChange={e => setSelectedGudang(e.target.value ? Number(e.target.value) : null)}
+                    className="neu-input w-full h-9.5 text-[12px] font-semibold rounded-xl px-3 cursor-pointer"
+                  >
+                    <option value="">{isMerger ? 'Semua Gudang Terhubung' : 'Semua Gudang'}</option>
+                    {(isMerger ? mergerGudangIds : Array.from({ length: 14 }, (_, i) => i + 1)).map(n => (
+                      <option key={n} value={n}>Gudang {n}</option>
                     ))}
-                  </div>
-                  <div className="flex justify-between font-mono text-[9px] text-[var(--neu-text-muted)] mt-1.5 px-0.5">
-                    <span>S1: 07.00-15.00</span>
-                    <span>S2: 15.00-23.00</span>
-                    <span>S3: 23.00-07.00</span>
-                  </div>
+                  </select>
                 </div>
+              )}
 
-                {(selectedGudang || startDate || endDate || selectedShift !== null) && (
+              <div>
+                <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] mb-1.5 block">Rentang Tanggal</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={e => setStartDate(e.target.value)}
+                    className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
+                  />
+                  <span className="text-xs text-[var(--neu-text-muted)] font-bold">-</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={e => setEndDate(e.target.value)}
+                    className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
+                  />
+                </div>
+              </div>
+
+              {/* ─── Shift Kerja Filter ─── */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] block">Shift Kerja</label>
+                  <span className="font-mono text-[9.5px] text-[var(--neu-text-muted)]">Entered at (SAP)</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 p-1 neu-inset-sm rounded-xl">
                   <button
                     type="button"
-                    onClick={() => { setSelectedGudang(null); setStartDate(''); setEndDate(''); setSelectedShift(null); setFilterOpen(false); }}
-                    className="w-full h-8.5 text-[11.5px] font-bold text-[var(--neu-red)] neu-btn rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => setSelectedShift(null)}
+                    className={`h-7.5 rounded-lg text-[11px] font-bold transition-neu cursor-pointer ${
+                      selectedShift === null
+                        ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                        : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                    }`}
                   >
-                    <X size={12} strokeWidth={2.5} /> Reset Filter
+                    Semua
                   </button>
-                )}
+                  {[
+                    { num: 1, label: 'Shift 1', title: '07:00 - 15:00' },
+                    { num: 2, label: 'Shift 2', title: '15:00 - 23:00' },
+                    { num: 3, label: 'Shift 3', title: '23:00 - 07:00' },
+                  ].map(s => (
+                    <button
+                      key={s.num}
+                      type="button"
+                      onClick={() => setSelectedShift(s.num)}
+                      className={`h-7.5 rounded-lg text-[11px] font-bold transition-neu flex items-center justify-center cursor-pointer ${
+                        selectedShift === s.num
+                          ? 'neu-btn-primary'
+                          : 'text-[var(--neu-text-secondary)] hover:text-[var(--neu-text)]'
+                      }`}
+                      title={s.title}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex justify-between font-mono text-[9px] text-[var(--neu-text-muted)] mt-1.5 px-0.5">
+                  <span>S1: 07.00-15.00</span>
+                  <span>S2: 15.00-23.00</span>
+                  <span>S3: 23.00-07.00</span>
+                </div>
               </div>
-            </>
-          )}
-        </div>
 
-        {/* ─── Tactile View Mode Segmented Switcher & Copy Action ─── */}
-        <div className="flex items-center gap-2">
-          <div className="flex neu-inset-sm rounded-xl p-1">
+              {(selectedGudang || startDate || endDate || selectedShift !== null) && (
+                <button
+                  type="button"
+                  onClick={() => { setSelectedGudang(null); setStartDate(''); setEndDate(''); setSelectedShift(null); setFilterOpen(false); }}
+                  className="w-full h-8.5 text-[11.5px] font-bold text-[var(--neu-red)] neu-btn rounded-xl flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <X size={12} strokeWidth={2.5} /> Reset Filter
+                </button>
+              )}
+            </div>
+        )}
+      </div>
+
+      {/* ─── Tactile View Mode Segmented Switcher & Copy Action ─── */}
+      <div className="flex items-center gap-2">
+        {!isFlux && (
+          <div className="inline-flex items-center h-9 neu-inset-sm p-0.5 rounded-xl">
             {[
               { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
               { id: 'analytics' as const, label: 'Analytics', icon: TrendingUp },
@@ -954,7 +973,7 @@ export default function Home() {
                   key={tab.id}
                   type="button"
                   onClick={() => setViewMode(tab.id)}
-                  className={`h-7.5 px-3 rounded-lg text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
+                  className={`h-full px-3 rounded-lg text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
                     activeTab
                       ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                       : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
@@ -966,52 +985,70 @@ export default function Home() {
               );
             })}
           </div>
+        )}
 
-          {/* ─── Copy Dashboard Button ─── */}
-          <button
-            type="button"
-            onClick={handleCopyDashboard}
-            disabled={copyStatus === 'loading'}
-            className={`h-9 px-3.5 rounded-xl text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
-              copyStatus === 'success'
-                ? 'neu-inset-sm text-[var(--neu-green)]'
-                : copyStatus === 'error'
-                ? 'neu-inset-sm text-[var(--neu-red)]'
-                : 'neu-btn-primary'
-            }`}
-            title="Salin grafik dashboard ke clipboard (bisa langsung di-paste dengan Ctrl+V)"
-          >
-            {copyStatus === 'loading' ? (
-              <>
-                <Loader2 size={13} className="animate-spin" />
-                <span className="hidden md:inline">Mengambil...</span>
-              </>
-            ) : copyStatus === 'success' ? (
-              <>
-                <Check size={13} strokeWidth={2.5} />
-                <span>Tersalin!</span>
-              </>
-            ) : copyStatus === 'error' ? (
-              <>
-                <AlertCircle size={13} />
-                <span title={copyErrorMessage}>Gagal</span>
-              </>
-            ) : (
-              <>
-                <Copy size={13} strokeWidth={2.2} />
-                <span className="hidden sm:inline">Salin Grafik</span>
-              </>
-            )}
-          </button>
-        </div>
-      </PageHeader>
+        {/* ─── Copy Dashboard Button ─── */}
+        <button
+          type="button"
+          onClick={handleCopyDashboard}
+          disabled={copyStatus === 'loading'}
+          className={`h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
+            copyStatus === 'success'
+              ? 'neu-inset-sm text-[var(--neu-green)]'
+              : copyStatus === 'error'
+              ? 'neu-inset-sm text-[var(--neu-red)]'
+              : 'neu-btn-primary'
+          }`}
+          title="Salin grafik dashboard ke clipboard (bisa langsung di-paste dengan Ctrl+V)"
+        >
+          {copyStatus === 'loading' ? (
+            <>
+              <Loader2 size={13} className="animate-spin" />
+              <span className={isFlux ? 'hidden xl:inline' : 'hidden md:inline'}>Mengambil...</span>
+            </>
+          ) : copyStatus === 'success' ? (
+            <>
+              <Check size={13} strokeWidth={2.5} />
+              <span>Tersalin!</span>
+            </>
+          ) : copyStatus === 'error' ? (
+            <>
+              <AlertCircle size={13} />
+              <span title={copyErrorMessage}>Gagal</span>
+            </>
+          ) : (
+            <>
+              <Copy size={13} strokeWidth={2.2} />
+              <span className={isFlux ? 'hidden xl:inline' : 'hidden sm:inline'}>Salin Grafik</span>
+            </>
+          )}
+        </button>
+      </div>
+    </>
+  );
+
+  // ─── Dashboard / Report ───
+  return (
+    <div className="min-h-screen bg-[var(--neu-bg)] text-[var(--neu-text)] font-sans transition-colors duration-200">
+      {isFlux && fluxTopbarSlot && createPortal(dashboardActions, fluxTopbarSlot)}
+
+      {!isFlux && (
+        <PageHeader icon={LayoutDashboard} title="Warehouse" className="print:hidden">
+          {dashboardActions}
+        </PageHeader>
+      )}
 
       {/* ─── Page Content ─── */}
-      <div ref={contentRef} className="max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 py-5 sm:py-7">
+      <div
+        ref={contentRef}
+        className={`max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 ${
+          isFlux ? 'pt-5 sm:pt-6 pb-6' : 'py-5 sm:py-7'
+        }`}
+      >
         <AnimatePresence mode="wait">
 
           {/* ═══════════ ANALYTICS MODE ═══════════ */}
-          {viewMode === 'analytics' ? (
+          {!isFlux && viewMode === 'analytics' ? (
             <motion.div
               key="analytics"
               initial={{ opacity: 0, y: 6 }}

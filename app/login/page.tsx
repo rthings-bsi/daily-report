@@ -1,8 +1,7 @@
 import Image from 'next/image';
 import { BarChart3, Layers, ClipboardCheck, ShieldCheck } from 'lucide-react';
 import spindoLogo from '@/app/icon.png';
-import { ThemeToggle } from '@/components/ThemeToggle';
-import { UiStyleToggle } from '@/components/UiStyleToggle';
+import { AppearanceToggle } from '@/components/AppearanceToggle';
 import LoginForm from '@/components/LoginForm';
 
 const SYSTEM_MODULES = [
@@ -31,10 +30,9 @@ const SYSTEM_MODULES = [
 export default function LoginPage() {
   return (
     <main className="relative flex min-h-dvh bg-[var(--neu-bg)] text-[var(--neu-text)] transition-colors duration-200">
-      {/* Top-right UI Style + Dark / Light Controls */}
-      <div className="fixed top-5 right-5 z-30 flex items-center gap-2">
-        <UiStyleToggle />
-        <ThemeToggle showLabel />
+      {/* Top-right Appearance Toggle (UI & Tema) */}
+      <div className="fixed top-5 right-5 z-30">
+        <AppearanceToggle showLabel />
       </div>
 
       {/* ===== LEFT PANEL — Pure Server-Rendered Tactile System Showcase ===== */}
