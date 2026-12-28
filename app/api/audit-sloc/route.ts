@@ -394,85 +394,132 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Recompute totals for filtered rows
-    let totalQtySap = 0;
-    let totalKgSap = 0;
-    let totalQtyAudit = 0;
-    let totalKgAudit = 0;
-    let totalDiffQty = 0;
-    let totalDiffKg = 0;
-    let matchCount = 0;
-    let diffCount = 0;
-
-    for (const row of validRows) {
-      totalQtySap += row.sapQty;
-      totalKgSap += row.eomKg;
-      totalQtyAudit += row.qtyAudit;
-      totalKgAudit += row.kgAudit;
-      totalDiffQty += row.diffQty;
-      totalDiffKg += row.diffKgAudit;
-      if (row.status === 'MATCH') matchCount += 1;
-      else diffCount += 1;
-    }
-
     const title =
       customTitle ||
       `Audit SLoc - ${validRows[0]?.sloc?.slice(0, 2) || ''} (${dateStr})`;
 
-    // Save session and items in transaction — overwrite existing session for same date & gudang
-    const { savedSession, replaced } = await prisma.$transaction(async tx => {
+    // Save session and items in transaction — merge per SLoc within the same date & gudang session
+    const uploadedSlocs = Array.from(
+      new Set(validRows.map(r => r.sloc.trim().toUpperCase()).filter(Boolean))
+    );
+    const uploadedSlocSet = new Set(uploadedSlocs);
+
+    const { savedSession, replaced, mergedSlocs } = await prisma.$transaction(async tx => {
       const existingSessions = await tx.auditSlocSession.findMany({
         where: { dateStr, gudangId: customGudangId },
         orderBy: { createdAt: 'desc' },
         select: { id: true },
       });
 
-      const sessionData = {
-        title,
-        dateStr,
-        plant: validRows[0]?.plant || '1105',
-        gudangId: customGudangId,
-        fileName,
-        totalItems: validRows.length,
-        totalQtySap,
-        totalKgSap,
-        totalQtyAudit,
-        totalKgAudit,
-        totalDiffQty,
-        totalDiffKg,
-        matchCount,
-        diffCount,
-      };
+      let targetSessionId: string;
+      let existingKeptRows: {
+        plant: string;
+        sloc: string;
+        material: string;
+        batch: string | null;
+        sapQty: number;
+        eomKg: number;
+        qtyAudit: number;
+        kgAudit: number;
+        diffKgAudit: number;
+        diffQty: number;
+        sapRef: number | null;
+        actual: number | null;
+        diffAudit: number | null;
+        status: string;
+      }[] = [];
 
-      let targetSession;
       if (existingSessions.length > 0) {
         const [primary, ...extras] = existingSessions;
-        const idsToClear = existingSessions.map(s => s.id);
-        await tx.auditSlocItem.deleteMany({
-          where: { sessionId: { in: idsToClear } },
+        targetSessionId = primary.id;
+        const allIds = existingSessions.map(s => s.id);
+
+        // Keep items from OTHER SLocs (case-insensitive); overwrite only SLocs present in this upload
+        const prevItems = await tx.auditSlocItem.findMany({
+          where: { sessionId: { in: allIds } },
+          select: {
+            plant: true,
+            sloc: true,
+            material: true,
+            batch: true,
+            sapQty: true,
+            eomKg: true,
+            qtyAudit: true,
+            kgAudit: true,
+            diffKgAudit: true,
+            diffQty: true,
+            sapRef: true,
+            actual: true,
+            diffAudit: true,
+            status: true,
+          },
         });
+        existingKeptRows = prevItems.filter(
+          item => !uploadedSlocSet.has(item.sloc.trim().toUpperCase())
+        );
+
+        // Move legacy extra sessions' kept items into primary and delete duplicates
         if (extras.length > 0) {
+          await tx.auditSlocItem.deleteMany({
+            where: { sessionId: { in: allIds } },
+          });
           await tx.auditSlocSession.deleteMany({
             where: { id: { in: extras.map(s => s.id) } },
           });
+          const chunkSize = 500;
+          for (let i = 0; i < existingKeptRows.length; i += chunkSize) {
+            await tx.auditSlocItem.createMany({
+              data: existingKeptRows.slice(i, i + chunkSize).map(r => ({
+                sessionId: targetSessionId,
+                ...r,
+              })),
+            });
+          }
+        } else {
+          // Single existing session: remove only rows whose SLoc is being replaced
+          const slocsToDelete = Array.from(
+            new Set(
+              prevItems
+                .filter(item => uploadedSlocSet.has(item.sloc.trim().toUpperCase()))
+                .map(item => item.sloc)
+            )
+          );
+          if (slocsToDelete.length > 0) {
+            await tx.auditSlocItem.deleteMany({
+              where: { sessionId: targetSessionId, sloc: { in: slocsToDelete } },
+            });
+          }
         }
-        targetSession = await tx.auditSlocSession.update({
-          where: { id: primary.id },
-          data: sessionData,
-        });
       } else {
-        targetSession = await tx.auditSlocSession.create({
-          data: sessionData,
+        const created = await tx.auditSlocSession.create({
+          data: {
+            title,
+            dateStr,
+            plant: validRows[0]?.plant || '1105',
+            gudangId: customGudangId,
+            fileName,
+            totalItems: 0,
+            totalQtySap: 0,
+            totalKgSap: 0,
+            totalQtyAudit: 0,
+            totalKgAudit: 0,
+            totalDiffQty: 0,
+            totalDiffKg: 0,
+            matchCount: 0,
+            diffCount: 0,
+          },
+          select: { id: true },
         });
+        targetSessionId = created.id;
       }
 
-      // Insert in chunks of 500 to keep queries fast and within parameter limits
+      // Insert newly uploaded rows in chunks of 500
       const chunkSize = 500;
       for (let i = 0; i < validRows.length; i += chunkSize) {
         const chunk = validRows.slice(i, i + chunkSize);
         await tx.auditSlocItem.createMany({
           data: chunk.map(r => ({
-            sessionId: targetSession.id,
+            sessionId: targetSessionId,
             plant: r.plant,
             sloc: r.sloc,
             material: r.material,
@@ -492,21 +539,81 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return { savedSession: targetSession, replaced: existingSessions.length > 0 };
+      // Recompute session totals from ALL combined items (kept SLocs + new SLocs)
+      const combinedRows = [...existingKeptRows, ...validRows];
+      let mQtySap = 0;
+      let mKgSap = 0;
+      let mQtyAudit = 0;
+      let mKgAudit = 0;
+      let mDiffQty = 0;
+      let mDiffKg = 0;
+      let mMatch = 0;
+      let mDiff = 0;
+      const slocSet = new Set<string>();
+
+      for (const r of combinedRows) {
+        mQtySap += r.sapQty;
+        mKgSap += r.eomKg;
+        mQtyAudit += r.qtyAudit;
+        mKgAudit += r.kgAudit;
+        mDiffQty += r.diffQty;
+        mDiffKg += r.diffKgAudit;
+        if (r.status === 'MATCH') mMatch += 1;
+        else mDiff += 1;
+        const cleanSloc = r.sloc.trim().toUpperCase();
+        if (cleanSloc) slocSet.add(cleanSloc);
+      }
+
+      const sortedSlocs = Array.from(slocSet).sort();
+      const [yyyy, mm, dd] = dateStr.split('-');
+      const displayDate = dd && mm && yyyy ? `${dd}.${mm}.${yyyy}` : dateStr;
+      const mergedTitle =
+        sortedSlocs.length === 0
+          ? title
+          : sortedSlocs.length <= 3
+            ? `Audit SLoc - ${sortedSlocs.join(', ')} - ${displayDate}`
+            : `Audit SLoc - ${sortedSlocs[0].slice(0, 2)} (${sortedSlocs.length} SLoc) - ${displayDate}`;
+
+      const updated = await tx.auditSlocSession.update({
+        where: { id: targetSessionId },
+        data: {
+          title: existingKeptRows.length > 0 ? mergedTitle : title,
+          dateStr,
+          plant: combinedRows[0]?.plant || validRows[0]?.plant || '1105',
+          gudangId: customGudangId,
+          fileName,
+          totalItems: combinedRows.length,
+          totalQtySap: mQtySap,
+          totalKgSap: mKgSap,
+          totalQtyAudit: mQtyAudit,
+          totalKgAudit: mKgAudit,
+          totalDiffQty: mDiffQty,
+          totalDiffKg: mDiffKg,
+          matchCount: mMatch,
+          diffCount: mDiff,
+        },
+      });
+
+      return {
+        savedSession: updated,
+        replaced: existingSessions.length > 0,
+        mergedSlocs: sortedSlocs,
+      };
     });
 
     return NextResponse.json({
       success: true,
       replaced,
+      mergedSlocs,
       session: savedSession,
       metrics: {
-        totalItems: validRows.length,
-        matchCount,
-        diffCount,
-        totalQtyAudit,
-        totalKgAudit,
-        totalDiffQty,
-        totalDiffKg,
+        totalItems: savedSession.totalItems,
+        matchCount: savedSession.matchCount,
+        diffCount: savedSession.diffCount,
+        totalQtyAudit: savedSession.totalQtyAudit,
+        totalKgAudit: savedSession.totalKgAudit,
+        totalDiffQty: savedSession.totalDiffQty,
+        totalDiffKg: savedSession.totalDiffKg,
       },
     });
   } catch (error) {
