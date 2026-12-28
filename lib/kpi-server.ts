@@ -8,6 +8,10 @@ import {
   DEFAULT_KPI_INDICATORS,
   DEFAULT_KPI_SIGNOFF,
   DEFAULT_KPI_TEMPLATE_META,
+  OPERATOR_KPI_INDICATORS,
+  OPERATOR_KPI_TEMPLATE_META,
+  OPERATOR_LOADING_KPI_INDICATORS,
+  OPERATOR_LOADING_KPI_TEMPLATE_META,
   evaluateKpiEntry,
   normalizeKpiSignOff,
   type KpiComputedEntry,
@@ -1081,7 +1085,8 @@ export type KpiModuleLinkKey =
   | 'setl_timeliness'
   | 'wip_supply'
   | 'pick_stage'
-  | 'material_quality';
+  | 'material_quality'
+  | 'transaction_accuracy';
 
 export interface KpiStoredSlowMovingPlan {
   owner: string;
@@ -1670,10 +1675,69 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
+const KPI_BUILTIN_TEMPLATES_SEED_KEY = 'kpi_seeded_operator_tpl_v3';
+let operatorTemplateSeedChecked = false;
+
+const BUILTIN_EXTRA_TEMPLATES = [
+  { meta: OPERATOR_KPI_TEMPLATE_META, indicators: OPERATOR_KPI_INDICATORS },
+  { meta: OPERATOR_LOADING_KPI_TEMPLATE_META, indicators: OPERATOR_LOADING_KPI_INDICATORS },
+];
+
+/** Seed/sync built-in Operator & Operator Loading KPI templates once per version (sentinel prevents recreating if an admin removes them later). */
+export async function ensureOperatorKpiTemplate(): Promise<boolean> {
+  if (operatorTemplateSeedChecked) return false;
+  try {
+    const existingSentinel = await prisma.systemSetting.findUnique({
+      where: { key: KPI_BUILTIN_TEMPLATES_SEED_KEY },
+    });
+    if (existingSentinel) {
+      operatorTemplateSeedChecked = true;
+      return false;
+    }
+
+    for (const tpl of BUILTIN_EXTRA_TEMPLATES) {
+      const existingTpl = await prisma.kpiTemplate.findUnique({
+        where: { code: tpl.meta.code },
+        select: { id: true },
+      });
+      if (existingTpl) {
+        await prisma.kpiTemplate.update({
+          where: { id: existingTpl.id },
+          data: {
+            description: tpl.meta.description,
+            indicatorsJson: JSON.stringify(tpl.indicators),
+          },
+        });
+      } else {
+        await prisma.kpiTemplate.create({
+          data: {
+            ...tpl.meta,
+            gradeScaleJson: JSON.stringify(DEFAULT_KPI_GRADE_SCALE),
+            indicatorsJson: JSON.stringify(tpl.indicators),
+            signOffJson: JSON.stringify(DEFAULT_KPI_SIGNOFF),
+            createdBy: 'system',
+          },
+        });
+      }
+    }
+
+    await prisma.systemSetting.upsert({
+      where: { key: KPI_BUILTIN_TEMPLATES_SEED_KEY },
+      update: { value: '1' },
+      create: { key: KPI_BUILTIN_TEMPLATES_SEED_KEY, value: '1' },
+    });
+    operatorTemplateSeedChecked = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureDefaultKpiTemplate() {
   const existing = await prisma.kpiTemplate.findFirst({
     orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
   });
+  await ensureOperatorKpiTemplate();
   if (existing) return existing;
 
   return prisma.kpiTemplate.create({

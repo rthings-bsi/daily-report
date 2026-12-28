@@ -15,6 +15,7 @@ import {
   canManageKpiScorecard,
   canPullKpiScorecard,
   ensureDefaultKpiTemplate,
+  ensureOperatorKpiTemplate,
   KPI_OWNER_ALL,
   listKpiAvailableOwners,
   loadKpiModuleAvailability,
@@ -81,8 +82,13 @@ export async function GET(req: NextRequest) {
         includeAvailability ? loadKpiModuleAvailability(ctx, ownerParam) : Promise.resolve(null),
       ]);
 
-    const templates =
+    let templates =
       rawTemplates.length > 0 ? rawTemplates : [await ensureDefaultKpiTemplate()];
+    if (await ensureOperatorKpiTemplate()) {
+      templates = await prisma.kpiTemplate.findMany({
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+      });
+    }
 
     return NextResponse.json({
       assessments: assessments.map(serializeKpiAssessment),

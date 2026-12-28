@@ -124,7 +124,13 @@ export interface KpiIndicatorAggregate {
   filledMonths: number;
 }
 
-export const MANUAL_KPI_INDICATOR_CODES = new Set(['action_item_ia', 'improvement_init']);
+export const MANUAL_KPI_INDICATOR_CODES = new Set([
+  'action_item_ia',
+  'improvement_init',
+  'damage_handling_rate',
+  'on_time_delivery',
+  'five_r_implementation',
+]);
 
 export const DEFAULT_KPI_GRADE_SCALE: KpiGradeThreshold[] = [
   { min: 85, grade: 'A' },
@@ -380,6 +386,200 @@ export const DEFAULT_KPI_TEMPLATE_META = {
   jabatan: 'Sub Sect. Head',
   description: 'Template standar penilaian KPI Warehouse Dept PT SPINDO Tbk (Form SKF/MR/WHT/X/02)',
   isDefault: true,
+};
+
+/** Template khusus Operator (bobot: 35% + 20% + 30% + 15% = 100%). */
+export const OPERATOR_KPI_INDICATORS: KpiIndicatorRule[] = [
+  {
+    code: 'transaction_accuracy',
+    no: '1',
+    category: 'Department Target',
+    name: 'Transaction Accuracy',
+    unit: '%',
+    formula: '(Total Transaksi yang benar / Total transaksi dilakukan) × 100%',
+    numeratorLabel: 'Total Transaksi yang Benar',
+    denominatorLabel: 'Total Transaksi Dilakukan',
+    weight: 35,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 100%', max: 100, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: false, displayLabel: '' },
+      { tier: 'Optimal', score: 80, enabled: false, displayLabel: '' },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 100, minInclusive: true },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    // Reuses `pemanfaatan_sm` code so Slow Moving upload/plan/pull automatically feeds UNFIFO Rate
+    code: 'pemanfaatan_sm',
+    no: '2',
+    category: 'Department Target',
+    name: 'UNFIFO Rate',
+    unit: '%',
+    formula: '(Jumlah Pengeluaran UNFIFO yang dieksekusi / Jumlah Pemanfaatan UNFIFO yang direncanakan) × 100%',
+    numeratorLabel: 'Jumlah Pengeluaran UNFIFO Dieksekusi',
+    denominatorLabel: 'Jumlah Pemanfaatan UNFIFO Direncanakan',
+    weight: 20,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 94%', max: 94, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: true, displayLabel: '≤ 96%', min: 94, minInclusive: true, max: 96, maxInclusive: true },
+      { tier: 'Optimal', score: 80, enabled: true, displayLabel: '≤ 98%', min: 96, minInclusive: false, max: 98, maxInclusive: true },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 98, minInclusive: false },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    code: 'damage_handling_rate',
+    no: '3',
+    category: 'Department Target',
+    name: 'Damage Handling Rate',
+    unit: '%',
+    formula: '(Jumlah NCR yang terbentuk)',
+    numeratorLabel: 'Jumlah NCR yang Terbentuk',
+    denominatorLabel: 'Total Transaksi / Pengiriman (Opsional)',
+    weight: 30,
+    target: 0,
+    direction: 'lower_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '≥ 1', min: 0, minInclusive: false },
+      { tier: 'Improved', score: 60, enabled: false, displayLabel: '' },
+      { tier: 'Optimal', score: 80, enabled: false, displayLabel: '' },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 0', exact: 0 },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    code: 'five_r_implementation',
+    no: '4',
+    category: 'Department Target',
+    name: '5R Implementation Rate',
+    unit: '%',
+    formula: '(Jumlah area yang memenuhi standar / total area) × 100%',
+    numeratorLabel: 'Jumlah Area Memenuhi Standar',
+    denominatorLabel: 'Total Area',
+    weight: 15,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 94%', max: 94, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: true, displayLabel: '≤ 96%', min: 94, minInclusive: true, max: 96, maxInclusive: true },
+      { tier: 'Optimal', score: 80, enabled: true, displayLabel: '≤ 98%', min: 96, minInclusive: false, max: 98, maxInclusive: true },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 98, minInclusive: false },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+];
+
+export const OPERATOR_KPI_TEMPLATE_META = {
+  code: 'SKF/MR/WHT/X/02-OPR',
+  name: 'KPI - WAREHOUSE DEPT (Operator)',
+  formNo: 'SKF/MR/WHT/X/02',
+  revision: '0',
+  division: 'SKF - Operation',
+  department: 'Warehouse',
+  jabatan: 'Operator',
+  description: 'Template penilaian KPI Operator Warehouse Dept (Transaction Accuracy 35%, UNFIFO Rate 20%, Damage Handling Rate 30%, 5R Implementation Rate 15%).',
+  isDefault: false,
+};
+
+/** Template khusus Operator Loading (bobot: 35% + 30% + 20% + 15% = 100%). */
+export const OPERATOR_LOADING_KPI_INDICATORS: KpiIndicatorRule[] = [
+  {
+    code: 'transaction_accuracy',
+    no: '1',
+    category: 'Department Target',
+    name: 'Transaction Accuracy',
+    unit: '%',
+    formula: '(Total Transaksi yang benar / Total transaksi dilakukan) × 100%',
+    numeratorLabel: 'Total Transaksi yang Benar',
+    denominatorLabel: 'Total Transaksi Dilakukan',
+    weight: 35,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 100%', max: 100, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: false, displayLabel: '' },
+      { tier: 'Optimal', score: 80, enabled: false, displayLabel: '' },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 100, minInclusive: true },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    // Reuses `pemanfaatan_sm` code so Slow Moving upload/plan/pull automatically feeds UNFIFO Rate
+    code: 'pemanfaatan_sm',
+    no: '2',
+    category: 'Department Target',
+    name: 'UNFIFO Rate',
+    unit: '%',
+    formula: '(Jumlah Pengeluaran UNFIFO yang dieksekusi / Jumlah Pemanfaatan UNFIFO yang direncanakan) × 100%',
+    numeratorLabel: 'Jumlah Pengeluaran UNFIFO Dieksekusi',
+    denominatorLabel: 'Jumlah Pemanfaatan UNFIFO Direncanakan',
+    weight: 30,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 94%', max: 94, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: true, displayLabel: '≤ 96%', min: 94, minInclusive: true, max: 96, maxInclusive: true },
+      { tier: 'Optimal', score: 80, enabled: true, displayLabel: '≤ 98%', min: 96, minInclusive: false, max: 98, maxInclusive: true },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 98, minInclusive: false },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    code: 'on_time_delivery',
+    no: '3',
+    category: 'Department Target',
+    name: 'On Time Delivery',
+    unit: '%',
+    formula: '(Jumlah pengiriman item tepat waktu / total pengiriman) × 100%',
+    numeratorLabel: 'Jumlah Pengiriman Item Tepat Waktu',
+    denominatorLabel: 'Total Pengiriman',
+    weight: 20,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 94%', max: 94, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: true, displayLabel: '≤ 96%', min: 94, minInclusive: true, max: 96, maxInclusive: true },
+      { tier: 'Optimal', score: 80, enabled: true, displayLabel: '≤ 98%', min: 96, minInclusive: false, max: 98, maxInclusive: true },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 98, minInclusive: false },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+  {
+    code: 'five_r_implementation',
+    no: '4',
+    category: 'Department Target',
+    name: '5R Implementation Rate',
+    unit: '%',
+    formula: '(Jumlah area yang memenuhi standar / total area) × 100%',
+    numeratorLabel: 'Jumlah Area Memenuhi Standar',
+    denominatorLabel: 'Total Area',
+    weight: 15,
+    target: 100,
+    direction: 'higher_better',
+    thresholds: [
+      { tier: 'Poor', score: 40, enabled: true, displayLabel: '< 94%', max: 94, maxInclusive: false },
+      { tier: 'Improved', score: 60, enabled: true, displayLabel: '≤ 96%', min: 94, minInclusive: true, max: 96, maxInclusive: true },
+      { tier: 'Optimal', score: 80, enabled: true, displayLabel: '≤ 98%', min: 96, minInclusive: false, max: 98, maxInclusive: true },
+      { tier: 'Very good', score: 100, enabled: true, displayLabel: '= 100%', min: 98, minInclusive: false },
+      { tier: 'Excellent', score: 120, enabled: false, displayLabel: '' },
+    ],
+  },
+];
+
+export const OPERATOR_LOADING_KPI_TEMPLATE_META = {
+  code: 'SKF/MR/WHT/X/02-OPR-LOAD',
+  name: 'KPI - WAREHOUSE DEPT (Operator Loading)',
+  formNo: 'SKF/MR/WHT/X/02',
+  revision: '0',
+  division: 'SKF - Operation',
+  department: 'Warehouse',
+  jabatan: 'Operator Loading',
+  description: 'Template penilaian KPI Operator Loading Warehouse Dept (Transaction Accuracy 35%, UNFIFO Rate 30%, On Time Delivery 20%, 5R Implementation Rate 15%).',
+  isDefault: false,
 };
 
 const EPS = 1e-6;

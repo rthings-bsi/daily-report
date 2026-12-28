@@ -16,6 +16,10 @@ import {
 } from './kpi-server';
 import { collectSetlSyncEntries } from './kpi-setl-server';
 import { collectSlowMovingSyncEntries } from './kpi-slow-moving-server';
+import {
+  collectTransactionAccuracySyncEntries,
+  resolveOfficialTxAccOwner,
+} from './kpi-transaction-accuracy-server';
 
 export interface CollectedKpiModulesResult {
   entries: KpiMonthlyEntryInput[];
@@ -54,6 +58,7 @@ export async function collectAllKpiModulesData(
   let cbOwner: string | null = owner;
   let psOwner: string | null = owner;
   let mqOwner: string | null = owner;
+  let txAccOwner: string | null = owner;
 
   if (useOfficialDataSource) {
     const managerUsernames = await listOfficialKpiDataManagerUsernames(client);
@@ -65,17 +70,20 @@ export async function collectAllKpiModulesData(
           : {};
     const resolveMod = (modelProp: KpiModuleModelKey) =>
       resolveOfficialKpiModuleOwner(client, { modelProp, gudangWhere, year, managerUsernames });
-    [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner] = await Promise.all([
+    [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner, txAccOwner] = await Promise.all([
       resolveMod('kpiSlowMovingRecord'),
       resolveMod('kpiSetlRecord'),
       resolveMod('kpiDowntimeSupplyRecord'),
       resolveMod('kpiChangeBatchRecord'),
       resolveMod('kpiPickStageRecord'),
       resolveMod('kpiMaterialQualityRecord'),
+      indicators.some((i) => i.code === 'transaction_accuracy')
+        ? resolveOfficialTxAccOwner(client, { year, gudangId, gudangIds, managerUsernames })
+        : Promise.resolve(null),
     ]);
   }
 
-  const [sm, setl, ds, cb, ps, mq] = await Promise.all([
+  const [sm, setl, ds, cb, ps, mq, txAcc] = await Promise.all([
     smOwner
       ? collectSlowMovingSyncEntries(client, {
           year,
@@ -101,6 +109,18 @@ export async function collectAllKpiModulesData(
     mqOwner
       ? collectMaterialQualitySyncEntries(client, { year, gudangId, gudangIds, ownerUsername: mqOwner, indicators })
       : Promise.resolve({ ...emptyEntries, ruleCode: 'pipa_nc_sortir' }),
+    txAccOwner
+      ? collectTransactionAccuracySyncEntries(client, {
+          year,
+          gudangId,
+          gudangIds,
+          ownerUsername: txAccOwner,
+          indicators,
+        })
+      : Promise.resolve({
+          ...emptyEntries,
+          skipped: !indicators.some((i) => i.code === 'transaction_accuracy'),
+        }),
   ]);
 
   const entries: KpiMonthlyEntryInput[] = [
@@ -110,6 +130,7 @@ export async function collectAllKpiModulesData(
     ...cb.entries,
     ...ps.entries,
     ...mq.entries,
+    ...txAcc.entries,
   ];
 
   const notesMeta = [
@@ -149,6 +170,12 @@ export async function collectAllKpiModulesData(
       label: 'Material Quality',
       indicatorCode: mq.ruleCode,
       hasData: mq.totalCount > 0,
+    },
+    {
+      skipped: txAcc.skipped,
+      label: 'Transaction Accuracy',
+      indicatorCode: 'transaction_accuracy',
+      hasData: txAcc.totalCount > 0,
     },
   ];
 
@@ -234,4 +261,12 @@ export async function saveAllKpiModuleLinksTx(
       updatedBy: params.updatedBy,
     });
   }
+  await saveKpiModuleLinkForOwnerTx(tx, {
+    owner: params.owner,
+    moduleKey: 'transaction_accuracy',
+    year: params.year,
+    gudangId: params.gudangId,
+    linkedAssessmentId: params.assessmentId,
+    updatedBy: params.updatedBy,
+  });
 }

@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Timer,
@@ -67,6 +68,10 @@ const KpiDowntimeSupplyPanel = nextDynamic(
 );
 const KpiMaterialQualityPanel = nextDynamic(
   () => import('@/components/kpi/KpiMaterialQualityPanel').then((m) => m.KpiMaterialQualityPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiTransactionAccuracyPanel = nextDynamic(
+  () => import('@/components/kpi/KpiTransactionAccuracyPanel').then((m) => m.KpiTransactionAccuracyPanel),
   { ssr: false, loading: PanelLoadingFallback }
 );
 const KpiPickStagePanel = nextDynamic(
@@ -180,6 +185,7 @@ type KpiTab =
   | 'downtime_supply'
   | 'pick_stage'
   | 'material_quality'
+  | 'transaction_accuracy'
   | 'ranking'
   | 'templates'
   | 'logs';
@@ -917,7 +923,8 @@ function KpiPageContent() {
                     activeTab === 'setl' ||
                     activeTab === 'downtime_supply' ||
                     activeTab === 'pick_stage' ||
-                    activeTab === 'material_quality'
+                    activeTab === 'material_quality' ||
+                    activeTab === 'transaction_accuracy'
                     ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                     : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
                 )}
@@ -936,7 +943,9 @@ function KpiPageContent() {
                             ? 'Data: Pick & Stage'
                             : activeTab === 'material_quality'
                               ? 'Data: Material Quality'
-                              : 'Data Pendukung'}
+                              : activeTab === 'transaction_accuracy'
+                                ? 'Data: Tx Accuracy'
+                                : 'Data Pendukung'}
                 </span>
                 <ChevronDown
                   size={13}
@@ -950,15 +959,16 @@ function KpiPageContent() {
                     className="fixed inset-0 z-30"
                     onClick={() => setDataMenuOpen(false)}
                   />
-                  <div className="absolute left-0 mt-2 w-60 neu-float p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-56 neu-float p-1.5 z-40 space-y-0.5">
                     {(
                       [
-                        { id: 'change_batch', label: 'Change Batch', desc: 'MB51 MvT 309', icon: ArrowLeftRight },
-                        { id: 'slow_moving', label: 'Slow Moving (SM)', desc: 'Pemanfaatan stok SM', icon: Package },
-                        { id: 'setl', label: 'SETL Timeliness', desc: 'Ketepatan transaksi', icon: Clock },
-                        { id: 'downtime_supply', label: 'Downtime Supply', desc: 'WIP Supply Rate', icon: Timer },
-                        { id: 'pick_stage', label: 'Pick & Stage', desc: 'Akurasi SAP picking', icon: ClipboardCheck },
-                        { id: 'material_quality', label: 'Material Quality (NCR)', desc: 'Closing Rate NCR (Close/Open)', icon: ShieldCheck },
+                        { id: 'change_batch', label: 'Change Batch', icon: ArrowLeftRight },
+                        { id: 'slow_moving', label: 'Slow Moving (SM)', icon: Package },
+                        { id: 'setl', label: 'SETL Timeliness', icon: Clock },
+                        { id: 'downtime_supply', label: 'Downtime Supply', icon: Timer },
+                        { id: 'pick_stage', label: 'Pick & Stage', icon: ClipboardCheck },
+                        { id: 'material_quality', label: 'Material Quality (NCR)', icon: ShieldCheck },
+                        { id: 'transaction_accuracy', label: 'Transaction Accuracy', icon: ShieldAlert },
                       ] as const
                     ).map((item) => (
                       <button
@@ -976,10 +986,7 @@ function KpiPageContent() {
                         )}
                       >
                         <item.icon size={14} className="shrink-0" />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold leading-tight">{item.label}</div>
-                          <div className="text-[10px] text-[var(--neu-text-muted)]">{item.desc}</div>
-                        </div>
+                        <span className="text-xs font-bold leading-tight truncate">{item.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1679,6 +1686,19 @@ function KpiPageContent() {
               />
             )}
 
+            {/* TAB 7: TRANSACTION ACCURACY (MB51 UNLOADING POINT) */}
+            {activeTab === 'transaction_accuracy' && (
+              <KpiTransactionAccuracyPanel
+                assessments={assessments}
+                canManage={canEditTabs}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
             {/* TAB 3: EMPLOYEE RANKING / COMPARISON */}
             {activeTab === 'ranking' && (
               <div className="neu-card p-5 space-y-4">
@@ -1828,7 +1848,9 @@ function KpiPageContent() {
                                             ? 'Pick & Stage'
                                             : log.uploadFormat === 'raw_material_quality'
                                               ? 'Material Quality (NCR)'
-                                              : 'Data Mentah'}
+                                              : log.uploadFormat === 'raw_transaction_accuracy'
+                                                ? 'Transaction Accuracy'
+                                                : 'Data Mentah'}
                               </span>
                             </td>
                             <td className="px-3 py-2.5 text-center font-mono font-bold">

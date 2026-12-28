@@ -419,26 +419,52 @@ export async function POST(req: NextRequest) {
       customTitle ||
       `Audit SLoc - ${validRows[0]?.sloc?.slice(0, 2) || ''} (${dateStr})`;
 
-    // Save session and items in transaction
-    const session = await prisma.$transaction(async tx => {
-      const newSession = await tx.auditSlocSession.create({
-        data: {
-          title,
-          dateStr,
-          plant: validRows[0]?.plant || '1105',
-          gudangId: customGudangId,
-          fileName,
-          totalItems: validRows.length,
-          totalQtySap,
-          totalKgSap,
-          totalQtyAudit,
-          totalKgAudit,
-          totalDiffQty,
-          totalDiffKg,
-          matchCount,
-          diffCount,
-        },
+    // Save session and items in transaction — overwrite existing session for same date & gudang
+    const { savedSession, replaced } = await prisma.$transaction(async tx => {
+      const existingSessions = await tx.auditSlocSession.findMany({
+        where: { dateStr, gudangId: customGudangId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
       });
+
+      const sessionData = {
+        title,
+        dateStr,
+        plant: validRows[0]?.plant || '1105',
+        gudangId: customGudangId,
+        fileName,
+        totalItems: validRows.length,
+        totalQtySap,
+        totalKgSap,
+        totalQtyAudit,
+        totalKgAudit,
+        totalDiffQty,
+        totalDiffKg,
+        matchCount,
+        diffCount,
+      };
+
+      let targetSession;
+      if (existingSessions.length > 0) {
+        const [primary, ...extras] = existingSessions;
+        const idsToClear = existingSessions.map(s => s.id);
+        await tx.auditSlocItem.deleteMany({
+          where: { sessionId: { in: idsToClear } },
+        });
+        if (extras.length > 0) {
+          await tx.auditSlocSession.deleteMany({
+            where: { id: { in: extras.map(s => s.id) } },
+          });
+        }
+        targetSession = await tx.auditSlocSession.update({
+          where: { id: primary.id },
+          data: sessionData,
+        });
+      } else {
+        targetSession = await tx.auditSlocSession.create({
+          data: sessionData,
+        });
+      }
 
       // Insert in chunks of 500 to keep queries fast and within parameter limits
       const chunkSize = 500;
@@ -446,7 +472,7 @@ export async function POST(req: NextRequest) {
         const chunk = validRows.slice(i, i + chunkSize);
         await tx.auditSlocItem.createMany({
           data: chunk.map(r => ({
-            sessionId: newSession.id,
+            sessionId: targetSession.id,
             plant: r.plant,
             sloc: r.sloc,
             material: r.material,
@@ -466,12 +492,13 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return newSession;
+      return { savedSession: targetSession, replaced: existingSessions.length > 0 };
     });
 
     return NextResponse.json({
       success: true,
-      session,
+      replaced,
+      session: savedSession,
       metrics: {
         totalItems: validRows.length,
         matchCount,
