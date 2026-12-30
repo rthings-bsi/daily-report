@@ -12,7 +12,7 @@
     word-spacing: 0.04em;
   }
 
-  .warehouse-dashboard article :is(.tabular-nums span, .font-semibold, .font-bold):not(.sap-code) {
+  .warehouse-dashboard article :is(.tabular-nums span, .font-semibold, .font-bold):not(.sap-code, .sap-direction) {
     font-size: 0.9375rem;
   }
 
@@ -104,6 +104,19 @@
     justify-content: center;
   }
 
+  html[data-ui="flux"] .warehouse-dashboard :is([data-purpose="dashboard-hero-header"], .movement-analysis, .movement-analysis > div) {
+    display: contents;
+  }
+
+  html[data-ui="flux"] .warehouse-dashboard :is([data-flux-band="header"], [data-flux-band="kpis"], .movement-analysis article:first-child) {
+    order: -1;
+  }
+
+  .warehouse-dashboard [data-flux-band="kpis"] > * > span:last-child {
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
   html[data-ui="flux"] [data-flux-band="kpis"] {
     gap: 0.625rem;
   }
@@ -161,6 +174,30 @@
 
   [data-flux-band="strip"] .nc-right {
     text-align: right;
+  }
+}
+
+@media (23.75rem <= width < 40rem) {
+  .warehouse-dashboard .trend-totals {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .warehouse-dashboard .trend-totals > div {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+  }
+
+  .warehouse-dashboard .trend-totals > div > span {
+    font-size: 0.875rem;
+    margin: 0;
+    gap: 0.25rem;
+  }
+
+  .warehouse-dashboard .trend-totals strong {
+    font-size: 0.875rem;
   }
 }
 

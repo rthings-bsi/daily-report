@@ -292,7 +292,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
               key={c.key}
               className="py-1"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 sm:justify-between">
                 <span className={`text-sm font-bold ${c.textCls}`}>
                   {c.label}
                 </span>
@@ -306,7 +306,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                     ? `${fmt1(c.ton)} ton`
                     : `${c.count.toLocaleString('id-ID')} item`}
                 </span>
-                <span className="font-mono text-[11px] text-[var(--neu-text-muted)]">
+                <span className="font-mono text-[11px] max-sm:font-medium text-[var(--neu-text-muted)]">
                   {metricMode === 'tonnage'
                     ? `${c.count.toLocaleString('id-ID')} item`
                     : `${fmt1(c.ton)} ton`}
@@ -326,7 +326,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
               : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} transaksi`}</strong>
           </div>
           <p className="mt-1 text-sm text-[var(--neu-text-muted)]">
-            Setiap perpindahan dihitung, termasuk transaksi koreksi.
+            Semua perpindahan, termasuk koreksi.
           </p>
         </div>
         {flowRows.map(({ key, label, dotColor, m }) => (

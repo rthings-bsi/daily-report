@@ -1245,7 +1245,7 @@ export default function Home() {
               </section>
 
               {/* ─── Block 2: Daily Movement & SAP Movement Summary ─── */}
-              <section aria-label="Analisis Pergerakan Material">
+              <section className="movement-analysis" aria-label="Analisis Pergerakan Material">
                 <MovementChart
                   data={statusMovements}
                   useAllData={true}
