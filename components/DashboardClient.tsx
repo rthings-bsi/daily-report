@@ -256,6 +256,21 @@ export default function Home() {
     return adjustStockSummaryWithMovements(filteredStockSummary, filteredStocks, filteredMovements);
   }, [filteredStockSummary, filteredStocks, filteredMovements]);
 
+  const reportPeriod = useMemo(() => {
+    let first = startDate;
+    let last = endDate;
+    if (!first || !last) {
+      for (const { dateStr } of filteredMovements) {
+        if (!startDate && (!first || dateStr < first)) first = dateStr;
+        if (!endDate && (!last || dateStr > last)) last = dateStr;
+      }
+    }
+    if (!first || !last || first > last) return 'Tidak ada data pada periode ini';
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    }).formatRange(new Date(first), new Date(last));
+  }, [filteredMovements, startDate, endDate]);
+
   const filteredStats = useMemo(() => {
     if ((movements && movements.length > 0) || (movementSummaries && movementSummaries.length > 0)) {
       return calculateStats(filteredMovements);
@@ -1083,9 +1098,9 @@ export default function Home() {
                       {selectedGudang ? `G${selectedGudang}` : (isMerger ? 'MG' : sessionGudang ? `G${sessionGudang}` : 'ALL')}
                     </div>
                     <div>
-                      <div className="flex sm:items-center gap-x-2.5 gap-y-1.5 flex-wrap max-sm:flex-col max-sm:items-start">
-                        <h1 className="text-[23px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
-                          Warehouse Dashboard
+                      <div className="flex items-center gap-x-2.5 gap-y-2 flex-wrap">
+                        <h1 className="max-sm:w-full text-[23px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
+                          Dashboard Gudang
                         </h1>
                         <span className="neu-chip">
                           {selectedGudang
@@ -1094,16 +1109,12 @@ export default function Home() {
                             ? `MERGER (${mergerGudangIds.join(', ')})`
                             : sessionGudang
                             ? `GUDANG ${sessionGudang}`
-                            : 'SEMUA GUDANG'}
+                            : 'Semua gudang'}
+                        </span>
+                        <span className="text-sm text-[var(--neu-text-muted)]">
+                          {reportPeriod}{selectedShift !== null && ' · Shift ' + selectedShift}
                         </span>
                       </div>
-                      <p className="text-[13px] sm:text-xs text-[var(--neu-text-muted)] mt-0.5">
-                        {startDate || endDate || selectedShift !== null
-                          ? `${startDate || endDate ? `Periode: ${startDate || 'Awal'} s/d ${endDate || 'Akhir'}` : 'Semua periode'}${
-                              selectedShift !== null ? ` · Shift ${selectedShift}` : ''
-                            }`
-                          : <span className="hidden sm:inline">Monitoring tonase masuk, keluar &amp; klasifikasi stok harian</span>}
-                      </p>
                     </div>
                   </div>
                 </div>
@@ -1130,7 +1141,7 @@ export default function Home() {
                         minimumFractionDigits: 1,
                         maximumFractionDigits: 1,
                       })}{' '}
-                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                      <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">
                       {filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi<span className="hidden sm:inline"> masuk</span>
@@ -1156,7 +1167,7 @@ export default function Home() {
                         minimumFractionDigits: 1,
                         maximumFractionDigits: 1,
                       })}{' '}
-                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                      <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">
                       {filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi<span className="hidden sm:inline"> keluar</span>
@@ -1179,7 +1190,7 @@ export default function Home() {
                         minimumFractionDigits: 1,
                         maximumFractionDigits: 1,
                       })}{' '}
-                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                      <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">Masuk − keluar</span>
                   </div>
@@ -1187,11 +1198,11 @@ export default function Home() {
                   <div className="px-5 py-4 flex flex-col justify-between gap-1 text-left">
                     <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                       <span className="w-2 h-2 rounded-full bg-[var(--neu-purple-bar)] shrink-0" />
-                      <span className="hidden sm:inline">Total</span> Transaksi
+                      Transaksi
                     </span>
                     <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
                       {(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}{' '}
-                      <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TRX</span>
+                      <span className="hidden sm:inline text-[13px] font-medium text-[var(--neu-text-muted)]">transaksi</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">Total baris SAP</span>
                   </div>
@@ -1202,7 +1213,7 @@ export default function Home() {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 tabular-nums">
                     <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
-                      PIPA NC
+                      Pipa NC
                     </span>
                     <span className="nc-left text-[var(--neu-text-muted)]">
                       Grade C <strong className="text-[var(--neu-amber)] font-bold">{pipaNCStats.gradeC.toLocaleString('id-ID')}</strong>
@@ -1219,7 +1230,7 @@ export default function Home() {
                     <span className="nc-right text-[var(--neu-text-muted)]">
                       Tonase{' '}
                       <strong className="text-[var(--neu-green)] font-bold">
-                        {pipaNCStats.totalTonase.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
+                        {pipaNCStats.totalTonase.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ton
                       </strong>
                     </span>
                   </div>

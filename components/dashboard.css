@@ -26,8 +26,19 @@
     white-space: normal;
   }
 
-  .warehouse-dashboard :is(.font-mono, .uppercase) {
+  .warehouse-dashboard :is(.font-mono, .uppercase):not(.sap-code) {
+    font-family: var(--font-sans);
     letter-spacing: normal;
+    text-transform: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .warehouse-dashboard :is(.nc-left, .nc-right, section[aria-label] p, .tabular-nums span) {
+    font-size: 0.875rem;
+  }
+
+  .warehouse-dashboard :is(.nc-left, .nc-right) strong {
+    margin-left: 0.25rem;
   }
 
   .warehouse-dashboard button,

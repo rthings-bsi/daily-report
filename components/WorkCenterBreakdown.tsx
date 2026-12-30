@@ -94,20 +94,20 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
               Work Center
             </h2>
             <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-              Peringkat pergerakan material tonase tertinggi
+              Peringkat berdasarkan tonase
             </p>
           </div>
 
           <div className="max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:w-full text-right shrink-0">
             <span className="font-mono text-[10px] text-[var(--neu-text-muted)] uppercase font-semibold tracking-wider block">
-              Total Throughput
+              Total arus
             </span>
             <div className="text-[17px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
               {totalValue.toLocaleString('id-ID', {
                 minimumFractionDigits: 1,
                 maximumFractionDigits: 1,
               })}{' '}
-              <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
+              <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
             </div>
           </div>
         </div>
@@ -145,7 +145,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
                           minimumFractionDigits: 1,
                           maximumFractionDigits: 1,
                         })}{' '}
-                        <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">TON</span>
+                        <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
                       </span>
                       <span className={`font-mono font-bold text-[11px] w-11 text-right ${theme.text}`}>
                         {sharePct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
@@ -173,7 +173,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
           <strong className="text-[var(--neu-text)] font-bold">{topTwoPct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong>
         </span>
         <span className="font-mono font-semibold text-[var(--neu-text-secondary)] tabular-nums">
-          {totalCount.toLocaleString('id-ID')} Transaksi
+          {totalCount.toLocaleString('id-ID')} transaksi
         </span>
       </div>
     </article>

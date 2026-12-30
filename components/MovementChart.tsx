@@ -365,7 +365,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors.outBar }} /> Keluar
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors.netLine }} /> Net
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: colors.netLine }} /> Selisih
               </span>
             </div>
           </div>
@@ -377,14 +377,20 @@ export const MovementChart: React.FC<MovementChartProps> = ({
             {[
               { label: 'Masuk', color: colors.inBar, value: totals.totalMasuk, text: 'text-[var(--neu-green)]' },
               { label: 'Keluar', color: colors.outBar, value: -totals.totalKeluar, text: 'text-[var(--neu-red)]' },
-              { label: 'Net', color: colors.netLine, value: totals.net, text: totals.net >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]' },
+              { label: 'Selisih', color: colors.netLine, value: totals.net, text: totals.net >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]' },
             ].map(({ label, color, value, text }) => (
               <div key={label}>
                 <span className="sm:hidden flex items-center gap-1.5 text-[var(--neu-text-secondary)] mb-1">
-                  <span className="size-2 rounded-full" style={{ backgroundColor: color }} />{label}
+                  {label === 'Selisih' ? (
+                    <svg width="18" height="10" aria-hidden="true" stroke={color} strokeWidth="2">
+                      <path d="M0 5h18" />
+                      <circle cx="9" cy="5" r="3" fill={colors.dotFill} />
+                    </svg>
+                  ) : <span className="size-2.5 rounded-xs" style={{ backgroundColor: color }} />}
+                  {label}
                 </span>
                 <strong className={`text-base sm:text-xs ${text}`}>
-                  {label === 'Net' && <span className="hidden sm:inline">Net </span>}
+                  {label === 'Selisih' && <span className="hidden sm:inline">Selisih </span>}
                   {value.toLocaleString('id-ID', { signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   <span className="hidden sm:inline"> TON</span>
                 </strong>
@@ -403,6 +409,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   tickLine={false}
                   tick={{ fontSize: 13, fill: colors.tick, fontWeight: 600 }}
                   interval="preserveStartEnd"
+                  tickMargin={9}
                   tickFormatter={str => str.slice(-2)}
                 />
                 <YAxis
@@ -444,7 +451,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   strokeWidth={2.6}
                   dot={{ r: 3.5, fill: colors.dotFill, strokeWidth: 2.4, stroke: colors.netLine }}
                   activeDot={{ r: 5.5, fill: colors.netLine, strokeWidth: 2, stroke: colors.dotFill }}
-                  name="Net"
+                  name="Selisih"
                   isAnimationActive={false}
                 />
               </ComposedChart>
@@ -469,7 +476,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 Ringkasan mutasi SAP
               </h2>
               <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-                Berdasarkan tonase
+                Persentase dari total tonase
               </p>
             </div>
             {typeSummary.totalAbs > 0 && (
@@ -488,8 +495,6 @@ export const MovementChart: React.FC<MovementChartProps> = ({
             <div className="divide-y divide-[var(--neu-divider)] mt-1">
               {typeSummary.displayRows.map((row) => {
                 const isMasuk = row.isOthers ? row.signedTon >= 0 : row.group === 'Masuk';
-                const maxBarAbs = typeSummary.displayRows[0]?.absTon || 1;
-                const barPct = maxBarAbs > 0 ? Math.min(100, Math.round((row.absTon / maxBarAbs) * 100)) : 0;
                 const sharePct = typeSummary.totalAbs > 0 ? (row.absTon / typeSummary.totalAbs) * 100 : 0;
 
                 const hex = row.isOthers
@@ -514,21 +519,22 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                   ? colors.inBar
                   : colors.outBar;
 
-                const signedStr = `${row.signedTon >= 0 ? '+' : ''}${row.signedTon.toLocaleString('id-ID', {
+                const signedStr = row.signedTon.toLocaleString('id-ID', {
+                  signDisplay: 'exceptZero',
                   minimumFractionDigits: 1,
                   maximumFractionDigits: 1,
-                })}`;
+                });
 
                 return (
                   <div key={row.key} className="py-2.5 space-y-1.5">
                     <div className="flex max-sm:flex-col sm:items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-bold text-[10.5px] text-[var(--neu-text)] shrink-0">
+                        <span className="sap-code font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-bold text-[10.5px] text-[var(--neu-text)] shrink-0">
                           {row.moveType}
                         </span>
                         {!row.isOthers && (
                           <span
-                            className={`font-mono px-1.5 py-0.5 rounded-md text-[9.5px] font-bold shrink-0 ${
+                            className={`min-w-10 text-center px-1.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
                               row.group === 'Masuk'
                                 ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]'
                                 : 'bg-[var(--neu-red-soft)] text-[var(--neu-red)]'
@@ -542,7 +548,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
 
                       <div className="flex items-center gap-2 shrink-0 tabular-nums max-sm:[&>span:first-child]:mr-auto">
                         <span className="font-mono text-[10.5px] text-[var(--neu-text-muted)]">
-                          {row.txCount.toLocaleString('id-ID')} <span className="sm:hidden">transaksi</span><span className="hidden sm:inline">tx</span>
+                          {row.txCount.toLocaleString('id-ID')} transaksi
                         </span>
                         <span
                           className={`font-bold text-[12px] ${
@@ -560,7 +566,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                     <div className="w-full h-1.5 rounded-full neu-inset-sm overflow-hidden">
                       <div
                         className="h-full rounded-full"
-                        style={{ width: `${barPct}%`, backgroundColor: hex }}
+                        style={{ width: `${sharePct}%`, backgroundColor: hex }}
                       />
                     </div>
                   </div>
@@ -573,10 +579,10 @@ export const MovementChart: React.FC<MovementChartProps> = ({
         {/* Compact 1-Line Footer */}
         <div className="pt-3 mt-3 border-t border-[var(--neu-divider)] flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[var(--neu-text-muted)] font-mono text-[11px]">
-            {typeSummary.allCount} tipe &middot; {typeSummary.totalTx.toLocaleString('id-ID')} tx
+            {typeSummary.allCount} tipe &middot; {typeSummary.totalTx.toLocaleString('id-ID')} transaksi
           </span>
           <div className="flex items-baseline gap-1.5 tabular-nums">
-            <span className="text-[11px] text-[var(--neu-text-muted)]">Net</span>
+            <span className="text-[11px] text-[var(--neu-text-muted)]">Selisih</span>
             <span
               className={`font-extrabold text-[13.5px] ${
                 typeSummary.cumulativeNet >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]'
@@ -587,7 +593,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 minimumFractionDigits: 1,
                 maximumFractionDigits: 1,
               })}{' '}
-              <span className="font-mono text-[10.5px] font-medium text-[var(--neu-text-muted)]">TON</span>
+              <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
             </span>
           </div>
         </div>

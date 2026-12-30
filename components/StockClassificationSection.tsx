@@ -27,7 +27,6 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
 
   const greenColor = isFlux ? '#8ae052' : isDark ? '#34d399' : '#22c55e';
   const amberColor = isFlux ? (isDark ? '#38bdf8' : '#18443c') : isDark ? '#fbbf24' : '#f59e0b';
-  const redColor = isDark ? '#fb7185' : '#ef4444';
   const trackColor = isFlux
     ? isDark
       ? 'rgba(255, 255, 255, 0.07)'
@@ -140,11 +139,6 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
     const fastSharePct = totalVal > 0 ? (fastVal / totalVal) * 100 : 0;
     const slowSharePct = totalVal > 0 ? (slowVal / totalVal) * 100 : 0;
 
-    const maxSingleFlow = isTx
-      ? Math.max(bucket.Fast.mi, bucket.Fast.ki, bucket.Slow.mi, bucket.Slow.ki)
-      : Math.max(bucket.Fast.mt, bucket.Fast.kt, bucket.Slow.mt, bucket.Slow.kt);
-    const flowBarPct = (val: number) =>
-      val > 0 && maxSingleFlow > 0 ? Math.max(4, Math.round((val / maxSingleFlow) * 100)) : 0;
 
     return {
       fast: {
@@ -154,8 +148,6 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         masukTx: bucket.Fast.mi,
         keluarTon: bucket.Fast.kt,
         keluarTx: bucket.Fast.ki,
-        masukBarPct: flowBarPct(isTx ? bucket.Fast.mi : bucket.Fast.mt),
-        keluarBarPct: flowBarPct(isTx ? bucket.Fast.ki : bucket.Fast.kt),
         sharePct: fastSharePct,
       },
       slow: {
@@ -165,8 +157,6 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         masukTx: bucket.Slow.mi,
         keluarTon: bucket.Slow.kt,
         keluarTx: bucket.Slow.ki,
-        masukBarPct: flowBarPct(isTx ? bucket.Slow.mi : bucket.Slow.mt),
-        keluarBarPct: flowBarPct(isTx ? bucket.Slow.ki : bucket.Slow.kt),
         sharePct: slowSharePct,
       },
       totalThroughputTon,
@@ -185,8 +175,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
   const stockCallouts = [
     {
       key: 'fast',
-      label: 'FAST MOVING',
-      borderColor: greenColor,
+      label: 'Fast Moving',
       textCls: 'text-[var(--neu-green)]',
       badgeCls: 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]',
       pct: activeFastStockPct,
@@ -195,8 +184,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
     },
     {
       key: 'slow',
-      label: 'SLOW MOVING',
-      borderColor: amberColor,
+      label: 'Slow Moving',
       textCls: 'text-[var(--neu-amber)]',
       badgeCls: 'bg-[var(--neu-amber-soft)] text-[var(--neu-amber)]',
       pct: activeSlowStockPct,
@@ -219,7 +207,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
         <div>
           <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
-            Klasifikasi stok
+            Komposisi stok
           </h2>
           <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
             Fast &amp; Slow Moving
@@ -237,7 +225,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                 : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
             }`}
           >
-            TON
+            Ton
           </button>
           <button
             type="button"
@@ -249,7 +237,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                 : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
             }`}
           >
-            TX
+            Jumlah
           </button>
         </div>
       </div>
@@ -302,11 +290,10 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
           {stockCallouts.map((c) => (
             <div
               key={c.key}
-              className="pl-3 py-1 border-l-[3px] rounded-r-lg"
-              style={{ borderLeftColor: c.borderColor }}
+              className="py-1"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className={`font-mono text-[10.5px] font-bold uppercase tracking-wider ${c.textCls}`}>
+                <span className={`text-sm font-bold ${c.textCls}`}>
                   {c.label}
                 </span>
                 <span className={`px-2 py-0.5 rounded-md font-mono text-[10.5px] font-bold tabular-nums ${c.badgeCls}`}>
@@ -330,69 +317,51 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         </div>
       </div>
 
-      {/* Zone 2: Recessed Throughput Instrument Tray */}
-      <div className="rounded-2xl neu-inset-sm p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--neu-divider)] text-xs tabular-nums">
-          <div className="flex items-baseline gap-2">
-            <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-              Total arus
-            </span>
-            <strong className="text-[13px] font-extrabold text-[var(--neu-text)]">
-              {metricMode === 'tonnage'
-                ? `${fmt1(txMetrics.totalThroughputTon)} ton`
-                : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} transaksi`}
-            </strong>
+      <div className="border-t border-[var(--neu-divider)] pt-4 space-y-3 tabular-nums">
+        <div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-bold">Arus bruto</h3>
+            <strong>{metricMode === 'tonnage'
+              ? `${fmt1(txMetrics.totalThroughputTon)} ton`
+              : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} transaksi`}</strong>
           </div>
-          <span className="font-mono text-[10.5px] font-bold text-[var(--neu-text-muted)]">
-            Fast {fmt1(txMetrics.fast.sharePct)}% &middot; Slow {fmt1(txMetrics.slow.sharePct)}%
-          </span>
+          <p className="mt-1 text-sm text-[var(--neu-text-muted)]">
+            Arus bruto menghitung setiap perpindahan. Ringkasan atas memakai bobot bersih per kelompok SAP.
+          </p>
         </div>
-
-        {flowRows.map((row, idx) => (
-          <div
-            key={row.key}
-            className={idx > 0 ? 'pt-2.5 border-t border-[var(--neu-divider)]' : undefined}
-          >
-            <div className="flex flex-wrap gap-x-2 items-center justify-between text-xs tabular-nums mb-2">
-              <span className="font-bold text-[var(--neu-text)] flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: row.dotColor }} />
-                {row.label}
+        {flowRows.map(({ key, label, dotColor, m }) => (
+          <div key={key} className="text-sm">
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span className="flex items-center gap-2">
+                <span className="size-2 rounded-full" style={{ backgroundColor: dotColor }} />{label}
               </span>
-              <span className="font-bold text-[var(--neu-text)]">
-                {metricMode === 'tonnage'
-                  ? `${fmt1(row.m.totalTon)} ton `
-                  : `${row.m.totalTx.toLocaleString('id-ID')} tx `}
-                <span className="font-mono text-[10.5px] font-normal text-[var(--neu-text-muted)]">
-                  (
-                  {metricMode === 'tonnage'
-                    ? `${row.m.totalTx.toLocaleString('id-ID')} tx`
-                    : `${fmt1(row.m.totalTon)} ton`}
-                  )
+              {m.totalTx || m.totalTon ? (
+                <span>
+                  {m.sharePct < 100 && (metricMode === 'tonnage' ? `${fmt1(m.totalTon)} ton · ` : `${m.totalTx.toLocaleString('id-ID')} transaksi · `)}
+                  {m.sharePct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%
                 </span>
-              </span>
+              ) : <span className="font-normal text-[var(--neu-text-muted)]">Tidak ada transaksi</span>}
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              {[
-                { label: 'Masuk', Icon: ArrowDownLeft, ton: row.m.masukTon, tx: row.m.masukTx, pct: row.m.masukBarPct, bar: greenColor, text: 'text-[var(--neu-green)]' },
-                { label: 'Keluar', Icon: ArrowUpRight, ton: row.m.keluarTon, tx: row.m.keluarTx, pct: row.m.keluarBarPct, bar: redColor, text: 'text-[var(--neu-red)]' },
-              ].map(({ label, Icon, ton, tx, pct, bar, text }) => (
-                <div key={label} className="text-[13px] tabular-nums">
-                  <div className="flex items-center gap-1 text-[var(--neu-text-muted)]">
-                    <Icon size={14} className={text} aria-hidden="true" />{label}
+            {(m.totalTx > 0 || m.totalTon > 0) && (
+              <div className="mt-2 grid grid-cols-2 gap-3 rounded-xl neu-inset-sm p-3">
+                {[
+                  { name: 'Masuk', Icon: ArrowDownLeft, ton: m.masukTon, tx: m.masukTx, text: 'text-[var(--neu-green)]' },
+                  { name: 'Keluar', Icon: ArrowUpRight, ton: m.keluarTon, tx: m.keluarTx, text: 'text-[var(--neu-red)]' },
+                ].map(({ name, Icon, ton, tx, text }) => (
+                  <div key={name}>
+                    <div className="flex items-center gap-1 text-[var(--neu-text-muted)]">
+                      <Icon size={14} className={text} aria-hidden="true" />{name}
+                    </div>
+                    <strong className={text}>
+                      {metricMode === 'tonnage' ? `${fmt1(ton)} ton` : `${tx.toLocaleString('id-ID')} transaksi`}
+                    </strong>
+                    <div className="text-[var(--neu-text-muted)]">
+                      {metricMode === 'tonnage' ? `${tx.toLocaleString('id-ID')} transaksi` : `${fmt1(ton)} ton`}
+                    </div>
                   </div>
-                  <strong className={text}>
-                    {metricMode === 'tonnage' ? `${fmt1(ton)} ton` : `${tx.toLocaleString('id-ID')} tx`}
-                  </strong>
-                  <div className="text-[var(--neu-text-muted)]">
-                    {metricMode === 'tonnage' ? `${tx.toLocaleString('id-ID')} transaksi` : `${fmt1(ton)} ton`}
-                  </div>
-                  <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: trackColor }}>
-                    <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: bar }} />
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>
