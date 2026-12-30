@@ -1130,8 +1130,7 @@ export default function Home() {
                     <div className="flex items-center justify-between gap-2 w-full">
                       <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                         <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)] shrink-0" />
-                        <span className="sm:hidden">Masuk</span>
-                        <span className="hidden sm:inline">Total Inbound</span>
+                        Masuk bersih
                       </span>
                       <span className="hidden sm:inline whitespace-nowrap text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
                       <ChevronRight size={17} className="sm:hidden" aria-hidden="true" />
@@ -1156,8 +1155,7 @@ export default function Home() {
                     <div className="flex items-center justify-between gap-2 w-full">
                       <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                         <span className="w-2 h-2 rounded-full bg-[var(--neu-red-bar)] shrink-0" />
-                        <span className="sm:hidden">Keluar</span>
-                        <span className="hidden sm:inline">Total Outbound</span>
+                        Keluar bersih
                       </span>
                       <span className="hidden sm:inline whitespace-nowrap text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
                       <ChevronRight size={17} className="sm:hidden" aria-hidden="true" />
@@ -1277,10 +1275,7 @@ export default function Home() {
 
               {/* ─── Minimal Footer ─── */}
               <footer className="pt-2 px-1 flex flex-col sm:flex-row items-center justify-between text-[13px] sm:text-[11px] text-center text-[var(--neu-text-muted)] gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)]" />
-                  <span className="font-mono">Created By Ricky</span>
-                </div>
+                <span>Dibuat oleh Ricky</span>
                 <div>
                   <span>&copy; 2026 PT Steel Pipe Industry of Indonesia Tbk (SPINDO)</span>
                 </div>

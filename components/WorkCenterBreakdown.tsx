@@ -100,7 +100,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
 
           <div className="max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:w-full text-right shrink-0">
             <span className="font-mono text-[10px] text-[var(--neu-text-muted)] uppercase font-semibold tracking-wider block">
-              Total arus
+              Volume mutasi
             </span>
             <div className="text-[17px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
               {totalValue.toLocaleString('id-ID', {
@@ -147,7 +147,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
                         })}{' '}
                         <span className="text-[13px] font-medium text-[var(--neu-text-muted)]">ton</span>
                       </span>
-                      <span className={`font-mono font-bold text-[11px] w-11 text-right ${theme.text}`}>
+                      <span className={`font-mono font-bold text-[11px] w-14 sm:w-11 text-right ${theme.text}`}>
                         {sharePct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                       </span>
                     </div>

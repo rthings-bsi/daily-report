@@ -320,13 +320,13 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       <div className="border-t border-[var(--neu-divider)] pt-4 space-y-3 tabular-nums">
         <div>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="font-bold">Arus bruto</h3>
+            <h2 className="text-[15px] font-extrabold">Arus bruto</h2>
             <strong>{metricMode === 'tonnage'
               ? `${fmt1(txMetrics.totalThroughputTon)} ton`
               : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} transaksi`}</strong>
           </div>
           <p className="mt-1 text-sm text-[var(--neu-text-muted)]">
-            Arus bruto menghitung setiap perpindahan. Ringkasan atas memakai bobot bersih per kelompok SAP.
+            Setiap perpindahan dihitung, termasuk transaksi koreksi.
           </p>
         </div>
         {flowRows.map(({ key, label, dotColor, m }) => (
@@ -350,7 +350,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                 ].map(({ name, Icon, ton, tx, text }) => (
                   <div key={name}>
                     <div className="flex items-center gap-1 text-[var(--neu-text-muted)]">
-                      <Icon size={14} className={text} aria-hidden="true" />{name}
+                      <Icon size={14} className={text} aria-hidden="true" />{name} bruto
                     </div>
                     <strong className={text}>
                       {metricMode === 'tonnage' ? `${fmt1(ton)} ton` : `${tx.toLocaleString('id-ID')} transaksi`}

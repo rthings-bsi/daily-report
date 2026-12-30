@@ -7,7 +7,13 @@
 
   .warehouse-dashboard h2 {
     font-size: 1.0625rem;
-    line-height: 1.3;
+    line-height: 1.35;
+    letter-spacing: 0;
+    word-spacing: 0.04em;
+  }
+
+  .warehouse-dashboard article :is(.tabular-nums span, .font-semibold, .font-bold):not(.sap-code) {
+    font-size: 0.9375rem;
   }
 
   .warehouse-dashboard :is(.text-\[17px\], .text-\[18px\]) {
@@ -73,6 +79,19 @@
 
   html[data-ui="flux"] header div:has(> .dashboard-filter) {
     margin-right: 3rem;
+  }
+
+  html[data-ui="flux"] header:has(.dashboard-filter) > div:first-child button:not(.neu-float button),
+  html[data-ui="flux"] body:has(header .dashboard-filter) button[aria-label="Buka Chat dengan Eko AI"] {
+    border: 4px solid transparent;
+    background-clip: padding-box;
+    box-shadow: none;
+    padding-inline: 0;
+  }
+
+  html[data-ui="flux"] header:has(.dashboard-filter) > div:first-child button:not(.neu-float button) svg {
+    width: 17px;
+    height: 17px;
   }
 
   html[data-ui="flux"] body:has(header .dashboard-filter) button[aria-label="Buka Chat dengan Eko AI"] {
@@ -146,7 +165,20 @@
 }
 
 @media (width < 24rem) {
+  .warehouse-dashboard [data-flux-band="kpis"] button > div:first-child {
+    gap: 0.125rem;
+  }
+
+  .warehouse-dashboard [data-flux-band="kpis"] .uppercase {
+    font-size: 0.8125rem;
+  }
   html[data-ui="flux"] header:has(.dashboard-filter) a[href="/"] > div:last-child {
+    display: none;
+  }
+}
+
+@media (width < 22rem) {
+  .warehouse-dashboard [data-flux-band="kpis"] .uppercase > .rounded-full {
     display: none;
   }
 }

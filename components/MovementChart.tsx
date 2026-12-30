@@ -316,7 +316,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                         : 'text-[var(--neu-text)]'
                     }`}
                   >
-                    {entry.value >= 0 ? '+' : ''}
+                    {isNet && entry.value > 0 ? '+' : ''}
                     {val.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
                   </span>
                 </div>
@@ -351,7 +351,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
             <div>
               <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
-                Tren Pergerakan Harian
+                Tren pergerakan harian
               </h2>
               <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
                 {calcRangeStr || '7 hari terakhir'} · dalam ton
@@ -376,7 +376,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
             </span>
             {[
               { label: 'Masuk', color: colors.inBar, value: totals.totalMasuk, text: 'text-[var(--neu-green)]' },
-              { label: 'Keluar', color: colors.outBar, value: -totals.totalKeluar, text: 'text-[var(--neu-red)]' },
+              { label: 'Keluar', color: colors.outBar, value: totals.totalKeluar, text: 'text-[var(--neu-red)]' },
               { label: 'Selisih', color: colors.netLine, value: totals.net, text: totals.net >= 0 ? 'text-[var(--neu-accent)]' : 'text-[var(--neu-red)]' },
             ].map(({ label, color, value, text }) => (
               <div key={label}>
@@ -391,7 +391,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 </span>
                 <strong className={`text-base sm:text-xs ${text}`}>
                   {label === 'Selisih' && <span className="hidden sm:inline">Selisih </span>}
-                  {value.toLocaleString('id-ID', { signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  {value.toLocaleString('id-ID', { signDisplay: label === 'Selisih' ? 'exceptZero' : 'auto', minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   <span className="hidden sm:inline"> TON</span>
                 </strong>
               </div>
@@ -476,7 +476,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 Ringkasan mutasi SAP
               </h2>
               <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-                Persentase dari total tonase
+                Volume mutasi: {typeSummary.totalAbs.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ton
               </p>
             </div>
             {typeSummary.totalAbs > 0 && (
@@ -492,7 +492,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
               Tidak ada data pergerakan untuk filter ini.
             </p>
           ) : (
-            <div className="divide-y divide-[var(--neu-divider)] mt-1">
+            <div className="sm:divide-y divide-[var(--neu-divider)] mt-1">
               {typeSummary.displayRows.map((row) => {
                 const isMasuk = row.isOthers ? row.signedTon >= 0 : row.group === 'Masuk';
                 const sharePct = typeSummary.totalAbs > 0 ? (row.absTon / typeSummary.totalAbs) * 100 : 0;
@@ -534,7 +534,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                         </span>
                         {!row.isOthers && (
                           <span
-                            className={`min-w-10 text-center px-1.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
+                            className={`w-12 sm:w-10 text-center px-1.5 py-0.5 rounded-md text-[11px] font-bold shrink-0 ${
                               row.group === 'Masuk'
                                 ? 'bg-[var(--neu-green-soft)] text-[var(--neu-green)]'
                                 : 'bg-[var(--neu-red-soft)] text-[var(--neu-red)]'
