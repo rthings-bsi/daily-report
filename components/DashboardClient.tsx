@@ -280,6 +280,10 @@ export default function Home() {
     return null;
   }, [movements, filteredMovements, movementSummaries, stats]);
 
+  const otherCount = filteredStats
+    ? (filteredStats.totalCount ?? filteredMovements.length) - filteredStats.incomingCount - filteredStats.outgoingCount
+    : 0;
+
   // ─── Pipa NC stats ───
   const pipaNCStats = useMemo(() => {
     const isPipaNC = (batch: string) => {
@@ -853,6 +857,47 @@ export default function Home() {
     );
   }
 
+  const copyButton = (
+    <button
+      type="button"
+      data-capture-ignore="true"
+      onClick={handleCopyDashboard}
+      aria-label="Salin grafik"
+      disabled={copyStatus === 'loading'}
+      className={`dashboard-copy h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
+        copyStatus === 'success'
+          ? 'neu-inset-sm text-[var(--neu-green)]'
+          : copyStatus === 'error'
+          ? 'neu-inset-sm text-[var(--neu-red)]'
+          : 'neu-btn-primary'
+      }`}
+      title="Salin grafik dashboard ke clipboard (bisa langsung di-paste dengan Ctrl+V)"
+    >
+      {copyStatus === 'loading' ? (
+        <>
+          <Loader2 size={13} className="animate-spin" />
+          <span className={isFlux ? 'hidden xl:inline' : 'hidden md:inline'}>Mengambil...</span>
+        </>
+      ) : copyStatus === 'success' ? (
+        <>
+          <Check size={13} strokeWidth={2.5} />
+          <span>Tersalin!</span>
+        </>
+      ) : copyStatus === 'error' ? (
+        <>
+          <AlertCircle size={13} />
+          <span title={copyErrorMessage}>Gagal</span>
+        </>
+      ) : (
+        <>
+          <Copy size={13} strokeWidth={2.2} />
+          <span className={isFlux ? 'hidden xl:inline' : 'hidden sm:inline'}>Salin Grafik</span>
+          {isFlux && <span className="sm:hidden">Salin<span className="max-[360px]:hidden"> grafik</span></span>}
+        </>
+      )}
+    </button>
+  );
+
   const dashboardActions = (
     <>
       {/* ─── Collapsible Neumorphic / Flux Filter Control ─── */}
@@ -1007,43 +1052,7 @@ export default function Home() {
           </div>
         )}
 
-        {/* ─── Copy Dashboard Button ─── */}
-        <button
-          type="button"
-          onClick={handleCopyDashboard}
-          aria-label="Salin grafik"
-          disabled={copyStatus === 'loading'}
-          className={`h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
-            copyStatus === 'success'
-              ? 'neu-inset-sm text-[var(--neu-green)]'
-              : copyStatus === 'error'
-              ? 'neu-inset-sm text-[var(--neu-red)]'
-              : 'neu-btn-primary'
-          }`}
-          title="Salin grafik dashboard ke clipboard (bisa langsung di-paste dengan Ctrl+V)"
-        >
-          {copyStatus === 'loading' ? (
-            <>
-              <Loader2 size={13} className="animate-spin" />
-              <span className={isFlux ? 'hidden xl:inline' : 'hidden md:inline'}>Mengambil...</span>
-            </>
-          ) : copyStatus === 'success' ? (
-            <>
-              <Check size={13} strokeWidth={2.5} />
-              <span>Tersalin!</span>
-            </>
-          ) : copyStatus === 'error' ? (
-            <>
-              <AlertCircle size={13} />
-              <span title={copyErrorMessage}>Gagal</span>
-            </>
-          ) : (
-            <>
-              <Copy size={13} strokeWidth={2.2} />
-              <span className={isFlux ? 'hidden xl:inline' : 'hidden sm:inline'}>Salin Grafik</span>
-            </>
-          )}
-        </button>
+        {copyButton}
       </div>
     </>
   );
@@ -1063,7 +1072,7 @@ export default function Home() {
       <div
         ref={contentRef}
         className={`max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 ${
-          isFlux ? 'pt-5 sm:pt-6 pb-6' : 'py-5 sm:py-7'
+          isFlux ? 'pt-2 sm:pt-6 pb-6' : 'py-5 sm:py-7'
         }`}
       >
         <AnimatePresence mode="wait">
@@ -1099,9 +1108,12 @@ export default function Home() {
                     </div>
                     <div>
                       <div className="flex items-center gap-x-2.5 gap-y-2 flex-wrap">
-                        <h1 className="max-sm:w-full text-[23px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
-                          Dashboard Gudang
-                        </h1>
+                        <div className="flex items-center justify-between max-sm:w-full gap-2">
+                          <h1 className="text-[clamp(19px,5.8vw,23px)] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
+                            Dashboard Gudang
+                          </h1>
+                          {isFlux && <div className="sm:hidden">{copyButton}</div>}
+                        </div>
                         <span className="neu-chip">
                           {selectedGudang
                             ? `GUDANG ${selectedGudang}`
@@ -1202,7 +1214,11 @@ export default function Home() {
                       {(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}{' '}
                       <span className="hidden sm:inline text-[13px] font-medium text-[var(--neu-text-muted)]">transaksi</span>
                     </div>
-                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Total baris SAP</span>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">
+                      {otherCount > 0 ? (
+                        <><span className="max-[365px]:hidden">Termasuk </span>{otherCount.toLocaleString('id-ID')} lainnya</>
+                      ) : 'Total baris SAP'}
+                    </span>
                   </div>
                 </div>
 

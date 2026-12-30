@@ -401,7 +401,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
           {/* Composed Chart */}
           <div className="relative w-full h-44 sm:h-60 sm:pt-2">
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={chartDailyData} margin={{ top: 8, right: 4, left: 0, bottom: 4 }} barGap={3}>
+              <ComposedChart data={chartDailyData} margin={{ top: 8, right: 4, left: 0, bottom: 4 }} barGap={11}>
                 <CartesianGrid vertical={false} stroke={colors.grid} />
                 <XAxis
                   dataKey="date"
@@ -526,10 +526,10 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                 });
 
                 return (
-                  <div key={row.key} className="py-1.5 space-y-1 sm:py-2.5 sm:space-y-1.5">
+                  <div key={row.key} className="pt-2.5 pb-1 space-y-0.5 sm:py-2.5 sm:space-y-1.5">
                     <div className="flex max-sm:flex-col sm:items-center justify-between gap-1 sm:gap-2 text-xs">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="sap-code font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-bold text-[10.5px] text-[var(--neu-text)] shrink-0">
+                        <span className="sap-code font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-semibold text-[10.5px] text-[var(--neu-text)] shrink-0">
                           {row.moveType}
                         </span>
                         {!row.isOthers && (
@@ -563,7 +563,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                       </div>
                     </div>
 
-                    <div hidden={sharePct === 0} className="w-full h-1.5 rounded-full neu-inset-sm overflow-hidden">
+                    <div className="w-full h-1.5 rounded-full neu-inset-sm overflow-hidden">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${sharePct}%`, backgroundColor: hex }}

@@ -81,6 +81,19 @@
     margin-right: 3rem;
   }
 
+  html[data-ui="flux"] header .dashboard-filter + div {
+    display: none;
+  }
+
+  html[data-ui="flux"] .warehouse-dashboard .dashboard-copy {
+    box-shadow: none;
+    border-radius: 0.875rem;
+  }
+
+  .warehouse-dashboard .sap-code {
+    box-shadow: none;
+  }
+
   html[data-ui="flux"] header:has(.dashboard-filter) > div:first-child button:not(.neu-float button),
   html[data-ui="flux"] body:has(header .dashboard-filter) button[aria-label="Buka Chat dengan Eko AI"] {
     border: 4px solid transparent;

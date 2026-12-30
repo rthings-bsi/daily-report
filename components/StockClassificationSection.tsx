@@ -245,7 +245,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       {/* Zone 1: Split Donut Gauge + Vertical Accent Stock Callouts */}
       <div className="grid grid-cols-1 min-[380px]:grid-cols-[auto_1fr] sm:grid-cols-12 gap-4 items-center py-1">
         <div className="sm:col-span-5 flex flex-col items-center justify-center">
-          <div className="relative w-[124px] h-[124px] rounded-full neu-inset-sm p-2 flex items-center justify-center">
+          <div className="relative size-28 sm:size-[124px] rounded-full neu-inset-sm p-1 sm:p-2 flex items-center justify-center">
             <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
               <circle cx="50" cy="50" r="38" fill="transparent" stroke={trackColor} strokeWidth="10" />
               {totalBasis > 0 && (
