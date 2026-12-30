@@ -168,7 +168,8 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
   const activeSlowStockPct = metricMode === 'tonnage' ? stockMetrics.slowTonPct : stockMetrics.slowPct;
   const totalBasis = metricMode === 'tonnage' ? stockMetrics.totalTon : stockMetrics.totalItems;
 
-  const CIRC = 2 * Math.PI * 38;
+  const radius = 43;
+  const CIRC = 2 * Math.PI * radius;
   const fastArc = totalBasis > 0 ? (activeFastStockPct / 100) * CIRC : 0;
   const slowArc = totalBasis > 0 ? (activeSlowStockPct / 100) * CIRC : 0;
 
@@ -199,11 +200,8 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
   ];
 
   return (
-    <section
-      aria-label="Distribusi Stok & Transaksi per Klasifikasi"
-      className="neu-card p-5 flex flex-col justify-between gap-4 h-full"
-    >
-      {/* Header */}
+    <>
+    <section aria-label="Distribusi stok per klasifikasi" className="neu-card p-5 flex flex-col gap-4">
       <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
         <div>
           <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
@@ -242,18 +240,17 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         </div>
       </div>
 
-      {/* Zone 1: Split Donut Gauge + Vertical Accent Stock Callouts */}
       <div className="grid grid-cols-1 min-[380px]:grid-cols-[auto_1fr] sm:grid-cols-12 gap-4 items-center py-1">
         <div className="sm:col-span-5 flex flex-col items-center justify-center">
           <div className="relative size-28 sm:size-[124px] rounded-full neu-inset-sm p-1 sm:p-2 flex items-center justify-center">
             <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
-              <circle cx="50" cy="50" r="38" fill="transparent" stroke={trackColor} strokeWidth="10" />
+              <circle cx="50" cy="50" r={radius} fill="transparent" stroke={trackColor} strokeWidth="10" />
               {totalBasis > 0 && (
                 <>
                   <circle
                     cx="50"
                     cy="50"
-                    r="38"
+                    r={radius}
                     fill="transparent"
                     stroke={greenColor}
                     strokeWidth="10"
@@ -263,7 +260,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                   <circle
                     cx="50"
                     cy="50"
-                    r="38"
+                    r={radius}
                     fill="transparent"
                     stroke={amberColor}
                     strokeWidth="10"
@@ -293,7 +290,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
               className="py-1"
             >
               <div className="flex flex-wrap items-center gap-2 sm:justify-between">
-                <span className={`text-sm font-bold ${c.textCls}`}>
+                <span className={`min-w-24 text-sm font-bold ${c.textCls}`}>
                   {c.label}
                 </span>
                 <span className={`px-2 py-0.5 rounded-md font-mono text-[10.5px] font-bold tabular-nums ${c.badgeCls}`}>
@@ -317,7 +314,9 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         </div>
       </div>
 
-      <div className="border-t border-[var(--neu-divider)] pt-4 space-y-3 tabular-nums">
+    </section>
+
+    <section aria-label="Arus bruto" className="neu-card p-5 space-y-3 tabular-nums flex-1 mt-4">
         <div>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-[15px] font-extrabold">Arus bruto</h2>
@@ -338,7 +337,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
               {m.totalTx || m.totalTon ? (
                 <span>
                   {m.sharePct < 100 && (metricMode === 'tonnage' ? `${fmt1(m.totalTon)} ton · ` : `${m.totalTx.toLocaleString('id-ID')} transaksi · `)}
-                  {m.sharePct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%
+                  {m.sharePct.toLocaleString('id-ID', { maximumFractionDigits: 1 })}% dari arus
                 </span>
               ) : <span className="font-normal text-[var(--neu-text-muted)]">Tidak ada transaksi</span>}
             </div>
@@ -364,7 +363,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
             )}
           </div>
         ))}
-      </div>
     </section>
+    </>
   );
 };

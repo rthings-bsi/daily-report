@@ -90,8 +90,44 @@
     border-radius: 0.875rem;
   }
 
+  .sap-row {
+    display: grid;
+    grid-template-columns: auto auto 1fr auto;
+    row-gap: 0.125rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .sap-row > div {
+    display: contents;
+  }
+
+  .sap-row .sap-name {
+    grid-area: 1 / 1 / 2 / 4;
+  }
+
+  .sap-row .sap-volume {
+    grid-area: 1 / 4;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .sap-row .tabular-nums > span:first-child {
+    grid-column: 3;
+  }
+
+  .sap-row .sap-share {
+    grid-area: 2 / 4;
+    justify-self: end;
+  }
+
   .warehouse-dashboard .sap-code {
     box-shadow: none;
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  .warehouse-dashboard article .sap-row .tabular-nums span:not(.sap-volume) {
+    font-size: 0.875rem;
   }
 
   html[data-ui="flux"] header:has(.dashboard-filter) > div:first-child button:not(.neu-float button),
@@ -187,30 +223,6 @@
 
   [data-flux-band="strip"] .nc-right {
     text-align: right;
-  }
-}
-
-@media (23.75rem <= width < 40rem) {
-  .warehouse-dashboard .trend-totals {
-    display: flex;
-    justify-content: space-between;
-    flex-wrap: wrap;
-  }
-
-  .warehouse-dashboard .trend-totals > div {
-    display: flex;
-    align-items: baseline;
-    gap: 0.25rem;
-  }
-
-  .warehouse-dashboard .trend-totals > div > span {
-    font-size: 0.875rem;
-    margin: 0;
-    gap: 0.25rem;
-  }
-
-  .warehouse-dashboard .trend-totals strong {
-    font-size: 0.875rem;
   }
 }
 

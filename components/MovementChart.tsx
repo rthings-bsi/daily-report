@@ -370,7 +370,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
             </div>
           </div>
 
-          <div className="trend-totals grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-4 py-2 sm:py-3 text-xs tabular-nums">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-4 py-2 sm:py-3 text-xs tabular-nums">
             <span className="hidden sm:block font-mono text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Total {chartDailyData.length || 7}H:
             </span>
@@ -527,7 +527,7 @@ export const MovementChart: React.FC<MovementChartProps> = ({
 
                 return (
                   <div key={row.key} className="pt-2.5 pb-1 space-y-0.5 sm:py-2.5 sm:space-y-1.5">
-                    <div className="flex max-sm:flex-col sm:items-center justify-between gap-1 sm:gap-2 text-xs">
+                    <div className="sap-row sm:flex items-center justify-between gap-2 text-xs">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="sap-code font-mono px-1.5 py-0.5 rounded-md neu-inset-sm font-semibold text-[10.5px] text-[var(--neu-text)] shrink-0">
                           {row.moveType}
@@ -543,21 +543,21 @@ export const MovementChart: React.FC<MovementChartProps> = ({
                             {row.group === 'Masuk' ? 'IN' : 'OUT'}
                           </span>
                         )}
-                        <span className="font-semibold text-[var(--neu-text)] sm:truncate">{row.description}</span>
+                        <span className="sap-name font-semibold text-[var(--neu-text)] sm:truncate">{row.description}</span>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 tabular-nums max-sm:[&>span:first-child]:mr-auto">
+                      <div className="flex items-center gap-2 shrink-0 tabular-nums">
                         <span className="font-mono text-[10.5px] text-[var(--neu-text-muted)]">
                           {row.txCount.toLocaleString('id-ID')} transaksi
                         </span>
                         <span
-                          className={`font-bold text-[12px] ${
+                          className={`sap-volume font-bold text-[12px] ${
                             row.signedTon >= 0 ? 'text-[var(--neu-green)]' : 'text-[var(--neu-red)]'
                           }`}
                         >
-                          {signedStr}<span className="sm:hidden"> ton</span>
+                          {signedStr}<span className="sm:hidden font-medium text-[var(--neu-text-muted)]"> ton</span>
                         </span>
-                        <span className="font-mono text-[10.5px] text-[var(--neu-text-muted)] w-14 sm:w-10 text-right">
+                        <span className="sap-share font-mono text-[10.5px] text-[var(--neu-text-muted)] w-14 sm:w-10 text-right">
                           {sharePct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                         </span>
                       </div>
