@@ -219,16 +219,17 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       <div className="flex items-start justify-between gap-2 pb-3 border-b border-[var(--neu-divider)]">
         <div>
           <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
-            Klasifikasi Fast vs Slow
+            Klasifikasi stok
           </h2>
           <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
-            Komposisi stok gudang &amp; arus throughput
+            Fast &amp; Slow Moving
           </p>
         </div>
 
         <div className="neu-inset-sm p-0.5 rounded-xl inline-flex items-center text-[11px] font-bold shrink-0">
           <button
             type="button"
+            aria-pressed={metricMode === 'tonnage'}
             onClick={() => setMetricMode('tonnage')}
             className={`px-2.5 py-1 rounded-lg transition-neu cursor-pointer ${
               metricMode === 'tonnage'
@@ -240,6 +241,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
           </button>
           <button
             type="button"
+            aria-pressed={metricMode === 'tx'}
             onClick={() => setMetricMode('tx')}
             className={`px-2.5 py-1 rounded-lg transition-neu cursor-pointer ${
               metricMode === 'tx'
@@ -253,7 +255,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
       </div>
 
       {/* Zone 1: Split Donut Gauge + Vertical Accent Stock Callouts */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center py-1">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-[auto_1fr] sm:grid-cols-12 gap-4 items-center py-1">
         <div className="sm:col-span-5 flex flex-col items-center justify-center">
           <div className="relative w-[124px] h-[124px] rounded-full neu-inset-sm p-2 flex items-center justify-center">
             <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
@@ -290,7 +292,7 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                   : stockMetrics.totalItems.toLocaleString('id-ID')}
               </span>
               <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)] mt-1">
-                {metricMode === 'tonnage' ? 'TON STOK' : 'ITEM STOK'}
+                {metricMode === 'tonnage' ? 'ton' : 'item'}
               </span>
             </div>
           </div>
@@ -311,16 +313,16 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
                   {c.pct.toFixed(0)}%
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2 mt-0.5 tabular-nums">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 mt-0.5 tabular-nums">
                 <span className="text-[18px] font-extrabold text-[var(--neu-text)]">
                   {metricMode === 'tonnage'
-                    ? `${fmt1(c.ton)} TON`
+                    ? `${fmt1(c.ton)} ton`
                     : `${c.count.toLocaleString('id-ID')} item`}
                 </span>
                 <span className="font-mono text-[11px] text-[var(--neu-text-muted)]">
                   {metricMode === 'tonnage'
                     ? `${c.count.toLocaleString('id-ID')} item`
-                    : `${fmt1(c.ton)} TON`}
+                    : `${fmt1(c.ton)} ton`}
                 </span>
               </div>
             </div>
@@ -333,16 +335,16 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--neu-divider)] text-xs tabular-nums">
           <div className="flex items-baseline gap-2">
             <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-              ARUS THROUGHPUT
+              Total arus
             </span>
             <strong className="text-[13px] font-extrabold text-[var(--neu-text)]">
               {metricMode === 'tonnage'
-                ? `${fmt1(txMetrics.totalThroughputTon)} TON`
-                : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} TRX`}
+                ? `${fmt1(txMetrics.totalThroughputTon)} ton`
+                : `${txMetrics.totalThroughputTx.toLocaleString('id-ID')} transaksi`}
             </strong>
           </div>
           <span className="font-mono text-[10.5px] font-bold text-[var(--neu-text-muted)]">
-            Fast {txMetrics.fast.sharePct.toFixed(1)}% &middot; Slow {txMetrics.slow.sharePct.toFixed(1)}%
+            Fast {fmt1(txMetrics.fast.sharePct)}% &middot; Slow {fmt1(txMetrics.slow.sharePct)}%
           </span>
         </div>
 
@@ -351,95 +353,45 @@ export const StockClassificationSection: React.FC<StockClassificationSectionProp
             key={row.key}
             className={idx > 0 ? 'pt-2.5 border-t border-[var(--neu-divider)]' : undefined}
           >
-            <div className="flex items-center justify-between text-xs tabular-nums mb-1.5">
+            <div className="flex flex-wrap gap-x-2 items-center justify-between text-xs tabular-nums mb-2">
               <span className="font-bold text-[var(--neu-text)] flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: row.dotColor }} />
                 {row.label}
               </span>
               <span className="font-bold text-[var(--neu-text)]">
                 {metricMode === 'tonnage'
-                  ? `${fmt1(row.m.totalTon)} TON `
+                  ? `${fmt1(row.m.totalTon)} ton `
                   : `${row.m.totalTx.toLocaleString('id-ID')} tx `}
                 <span className="font-mono text-[10.5px] font-normal text-[var(--neu-text-muted)]">
                   (
                   {metricMode === 'tonnage'
                     ? `${row.m.totalTx.toLocaleString('id-ID')} tx`
-                    : `${fmt1(row.m.totalTon)} TON`}
+                    : `${fmt1(row.m.totalTon)} ton`}
                   )
                 </span>
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <div className="flex items-center justify-between gap-1 text-[11px] tabular-nums mb-1">
-                  <span className="inline-flex items-center gap-1 text-[var(--neu-text-muted)]">
-                    <ArrowDownLeft size={11} className="text-[var(--neu-green)] shrink-0" />
-                    Masuk
-                  </span>
-                  <strong className="text-[var(--neu-green)] truncate">
-                    {metricMode === 'tonnage' ? (
-                      <>
-                        +{fmt1(row.m.masukTon)} TON{' '}
-                        <span className="font-mono text-[10px] text-[var(--neu-text-muted)] font-normal">
-                          ({row.m.masukTx})
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        +{row.m.masukTx.toLocaleString('id-ID')} tx{' '}
-                        <span className="font-mono text-[10px] text-[var(--neu-text-muted)] font-normal">
-                          ({fmt1(row.m.masukTon)})
-                        </span>
-                      </>
-                    )}
+              {[
+                { label: 'Masuk', Icon: ArrowDownLeft, ton: row.m.masukTon, tx: row.m.masukTx, pct: row.m.masukBarPct, bar: greenColor, text: 'text-[var(--neu-green)]' },
+                { label: 'Keluar', Icon: ArrowUpRight, ton: row.m.keluarTon, tx: row.m.keluarTx, pct: row.m.keluarBarPct, bar: redColor, text: 'text-[var(--neu-red)]' },
+              ].map(({ label, Icon, ton, tx, pct, bar, text }) => (
+                <div key={label} className="text-[13px] tabular-nums">
+                  <div className="flex items-center gap-1 text-[var(--neu-text-muted)]">
+                    <Icon size={14} className={text} aria-hidden="true" />{label}
+                  </div>
+                  <strong className={text}>
+                    {metricMode === 'tonnage' ? `${fmt1(ton)} ton` : `${tx.toLocaleString('id-ID')} tx`}
                   </strong>
+                  <div className="text-[var(--neu-text-muted)]">
+                    {metricMode === 'tonnage' ? `${tx.toLocaleString('id-ID')} transaksi` : `${fmt1(ton)} ton`}
+                  </div>
+                  <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: trackColor }}>
+                    <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: bar }} />
+                  </div>
                 </div>
-                <div
-                  className="w-full h-1.5 rounded-full overflow-hidden"
-                  style={{ backgroundColor: trackColor }}
-                >
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${row.m.masukBarPct}%`, backgroundColor: greenColor }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-1 text-[11px] tabular-nums mb-1">
-                  <span className="inline-flex items-center gap-1 text-[var(--neu-text-muted)]">
-                    <ArrowUpRight size={11} className="text-[var(--neu-red)] shrink-0" />
-                    Keluar
-                  </span>
-                  <strong className="text-[var(--neu-red)] truncate">
-                    {metricMode === 'tonnage' ? (
-                      <>
-                        -{fmt1(row.m.keluarTon)} TON{' '}
-                        <span className="font-mono text-[10px] text-[var(--neu-text-muted)] font-normal">
-                          ({row.m.keluarTx})
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        -{row.m.keluarTx.toLocaleString('id-ID')} tx{' '}
-                        <span className="font-mono text-[10px] text-[var(--neu-text-muted)] font-normal">
-                          ({fmt1(row.m.keluarTon)})
-                        </span>
-                      </>
-                    )}
-                  </strong>
-                </div>
-                <div
-                  className="w-full h-1.5 rounded-full overflow-hidden"
-                  style={{ backgroundColor: trackColor }}
-                >
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${row.m.keluarBarPct}%`, backgroundColor: redColor }}
-                  />
-                </div>
-              </div>
+              ))}
             </div>
           </div>
         ))}

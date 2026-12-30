@@ -62,7 +62,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
       finalItems = [
         ...topN,
         {
-          name: 'LAINNYA (SISA MESIN)',
+          name: 'Mesin lainnya',
           value: othersVal,
           count: othersCnt,
           isOthers: true,
@@ -88,17 +88,17 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
     >
       <div>
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-[var(--neu-divider)] pb-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--neu-divider)] pb-3">
           <div>
             <h2 className="text-[15px] font-extrabold text-[var(--neu-text)] tracking-tight">
-              Work Center Breakdown
+              Work Center
             </h2>
             <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
               Peringkat pergerakan material tonase tertinggi
             </p>
           </div>
 
-          <div className="text-right shrink-0">
+          <div className="max-sm:flex max-sm:items-baseline max-sm:justify-between max-sm:w-full text-right shrink-0">
             <span className="font-mono text-[10px] text-[var(--neu-text-muted)] uppercase font-semibold tracking-wider block">
               Total Throughput
             </span>
@@ -131,7 +131,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
                         {item.isOthers ? '•' : idx + 1}
                       </span>
                       <span
-                        className={`truncate text-[12.5px] ${
+                        className={`sm:truncate break-words min-w-0 text-[12.5px] ${
                           item.isOthers ? 'font-semibold text-[var(--neu-text-muted)]' : 'font-bold text-[var(--neu-text)]'
                         }`}
                       >
@@ -148,7 +148,7 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
                         <span className="font-mono text-[10px] font-medium text-[var(--neu-text-muted)]">TON</span>
                       </span>
                       <span className={`font-mono font-bold text-[11px] w-11 text-right ${theme.text}`}>
-                        {sharePct.toFixed(1)}%
+                        {sharePct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                       </span>
                     </div>
                   </div>
@@ -167,10 +167,10 @@ export const WorkCenterBreakdown: React.FC<WorkCenterBreakdownProps> = ({ data }
       </div>
 
       {/* Footer */}
-      <div className="mt-3 pt-3 border-t border-[var(--neu-divider)] flex items-center justify-between text-xs text-[var(--neu-text-muted)]">
+      <div className="mt-3 pt-3 border-t border-[var(--neu-divider)] flex flex-wrap gap-2 items-center justify-between text-xs text-[var(--neu-text-muted)]">
         <span>
-          Top 2 menyumbang{' '}
-          <strong className="text-[var(--neu-text)] font-bold">{topTwoPct.toFixed(1)}%</strong> arus
+          Dua teratas:{' '}
+          <strong className="text-[var(--neu-text)] font-bold">{topTwoPct.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</strong>
         </span>
         <span className="font-mono font-semibold text-[var(--neu-text-secondary)] tabular-nums">
           {totalCount.toLocaleString('id-ID')} Transaksi

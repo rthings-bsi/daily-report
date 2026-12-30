@@ -1,0 +1,141 @@
+@media (width < 40rem) {
+  .warehouse-dashboard :is(.text-xs, span, p, button),
+  .dashboard-filter :is(button, input, select, p, label, span) {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+  }
+
+  .warehouse-dashboard h2 {
+    font-size: 1.0625rem;
+    line-height: 1.3;
+  }
+
+  .warehouse-dashboard :is(.text-\[17px\], .text-\[18px\]) {
+    font-size: 1.125rem;
+  }
+
+  .warehouse-dashboard .neu-card:not([data-purpose="dashboard-hero-header"]) {
+    padding: 1rem;
+    min-width: 0;
+  }
+
+  .warehouse-dashboard .neu-chip {
+    font-family: inherit;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: normal;
+  }
+
+  .warehouse-dashboard :is(.font-mono, .uppercase) {
+    letter-spacing: normal;
+  }
+
+  .warehouse-dashboard button,
+  header:has(.dashboard-filter) :is(button, a, input, select) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  .dashboard-filter > .neu-float {
+    position: fixed;
+    inset: 4.5rem 0.75rem auto auto;
+    width: min(22rem, 100vw - 1.5rem);
+    min-width: 0;
+    max-height: calc(100dvh - 5rem);
+    overflow: auto;
+  }
+
+  .dashboard-filter input {
+    min-width: 0;
+  }
+
+  .dashboard-filter > button > span:last-child:not(:nth-child(2)) {
+    position: absolute;
+    right: 0;
+    top: 0;
+  }
+
+  html[data-ui="flux"] header:has(.dashboard-filter) .gap-2 {
+    gap: 0.25rem;
+  }
+
+  html[data-ui="flux"] header div:has(> .dashboard-filter) {
+    margin-right: 3rem;
+  }
+
+  html[data-ui="flux"] body:has(header .dashboard-filter) button[aria-label="Buka Chat dengan Eko AI"] {
+    top: 0.75rem;
+    bottom: auto;
+    right: 6.75rem;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  html[data-ui="flux"] [data-flux-band="kpis"] {
+    gap: 0.625rem;
+  }
+
+  html[data-ui="flux"] [data-flux-band="kpis"] > * {
+    border-radius: 1.125rem;
+    padding: 1rem clamp(0.75rem, 4vw, 1.125rem);
+  }
+
+  .warehouse-dashboard [data-flux-band="kpis"] > * {
+    min-width: 0;
+    justify-content: flex-start;
+    gap: 0.25rem;
+    overflow-wrap: anywhere;
+  }
+
+  .warehouse-dashboard [data-flux-band="kpis"] .uppercase {
+    font: 700 0.875rem/1.4 var(--font-sans);
+    text-transform: none;
+  }
+
+  .warehouse-dashboard [data-flux-band="kpis"] .tabular-nums {
+    font-size: clamp(1.375rem, 6.6vw, 1.75rem);
+    letter-spacing: -0.035em;
+  }
+
+  .warehouse-dashboard [data-flux-band="strip"] {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 0.375rem 0.5rem;
+    padding: 0.375rem 1rem 1rem;
+  }
+
+  [data-flux-band="strip"] > div {
+    display: contents;
+  }
+
+  [data-flux-band="strip"] > div > span:first-child {
+    grid-column: 1;
+    font: 800 1rem var(--font-sans);
+  }
+
+  [data-flux-band="strip"] button {
+    grid-area: 1 / 3;
+    justify-self: end;
+  }
+
+  [data-flux-band="strip"] .nc-total {
+    grid-area: 1 / 2;
+  }
+
+  [data-flux-band="strip"] .nc-left {
+    grid-column: span 2;
+  }
+
+  [data-flux-band="strip"] .nc-right {
+    text-align: right;
+  }
+}
+
+@media (width < 24rem) {
+  html[data-ui="flux"] header:has(.dashboard-filter) a[href="/"] > div:last-child {
+    display: none;
+  }
+}

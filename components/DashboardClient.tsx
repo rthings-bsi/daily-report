@@ -2,7 +2,8 @@
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { FileUp, LayoutDashboard, TrendingUp, Upload, Check, X, Filter, Copy, Loader2, AlertCircle, Download } from 'lucide-react';
+import { FileUp, LayoutDashboard, TrendingUp, Upload, Check, X, Filter, Copy, Loader2, AlertCircle, Download, ChevronRight } from 'lucide-react';
+import './dashboard.css';
 import { copyDashboardToClipboard } from '@/lib/clipboard-capture';
 import { useRouter } from 'next/navigation';
 import { parseSapExcel, ProcessedMovement, MovementStats, calculateStats, ProcessedStock, getShiftFromTime, getOperationalDateStr } from '@/lib/excel-parser';
@@ -840,10 +841,11 @@ export default function Home() {
   const dashboardActions = (
     <>
       {/* ─── Collapsible Neumorphic / Flux Filter Control ─── */}
-      <div ref={filterRef} className="relative">
+      <div ref={filterRef} className="dashboard-filter relative">
         <button
           type="button"
           onClick={() => setFilterOpen(!filterOpen)}
+          aria-expanded={filterOpen}
           className={`h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} inline-flex items-center gap-1.5 text-[12px] font-bold transition-neu cursor-pointer ${
             selectedGudang || startDate || endDate || selectedShift !== null
               ? 'neu-btn-primary'
@@ -870,6 +872,7 @@ export default function Home() {
                 <div>
                   <label className="text-[11.5px] font-bold text-[var(--neu-text-secondary)] mb-1.5 block">Gudang</label>
                   <select
+                    aria-label="Gudang"
                     value={selectedGudang ?? ''}
                     onChange={e => setSelectedGudang(e.target.value ? Number(e.target.value) : null)}
                     className="neu-input w-full h-9.5 text-[12px] font-semibold rounded-xl px-3 cursor-pointer"
@@ -887,6 +890,7 @@ export default function Home() {
                 <div className="flex items-center gap-2">
                   <input
                     type="date"
+                    aria-label="Tanggal awal"
                     value={startDate}
                     onChange={e => setStartDate(e.target.value)}
                     className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
@@ -894,6 +898,7 @@ export default function Home() {
                   <span className="text-xs text-[var(--neu-text-muted)] font-bold">-</span>
                   <input
                     type="date"
+                    aria-label="Tanggal akhir"
                     value={endDate}
                     onChange={e => setEndDate(e.target.value)}
                     className="neu-input flex-1 h-9.5 text-[11px] font-mono font-medium rounded-xl px-2.5"
@@ -991,6 +996,7 @@ export default function Home() {
         <button
           type="button"
           onClick={handleCopyDashboard}
+          aria-label="Salin grafik"
           disabled={copyStatus === 'loading'}
           className={`h-9 ${isFlux ? 'px-2.5 xl:px-3.5 rounded-full whitespace-nowrap' : 'px-3.5 rounded-xl'} text-[12px] font-bold transition-neu flex items-center gap-1.5 cursor-pointer ${
             copyStatus === 'success'
@@ -1066,19 +1072,19 @@ export default function Home() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              className="flex flex-col gap-5 pb-10"
+              className="warehouse-dashboard flex flex-col gap-4 sm:gap-5 pb-10"
             >
               {/* ─── Block 1: Unified Executive Summary Panel ─── */}
               <section className="neu-card overflow-hidden" data-purpose="dashboard-hero-header">
                 {/* Row A: Header Band */}
                 <div data-flux-band="header" className="px-5 py-4 sm:px-6 border-b border-[var(--neu-divider)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center font-mono font-extrabold text-xs shrink-0">
+                    <div className="w-10 h-10 rounded-xl neu-icon-inset text-[var(--neu-accent)] hidden sm:flex items-center justify-center font-mono font-extrabold text-xs shrink-0">
                       {selectedGudang ? `G${selectedGudang}` : (isMerger ? 'MG' : sessionGudang ? `G${sessionGudang}` : 'ALL')}
                     </div>
                     <div>
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <h1 className="text-[18px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
+                      <div className="flex sm:items-center gap-x-2.5 gap-y-1.5 flex-wrap max-sm:flex-col max-sm:items-start">
+                        <h1 className="text-[23px] sm:text-[20px] font-extrabold tracking-tight text-[var(--neu-text)] leading-tight">
                           Warehouse Dashboard
                         </h1>
                         <span className="neu-chip">
@@ -1091,12 +1097,12 @@ export default function Home() {
                             : 'SEMUA GUDANG'}
                         </span>
                       </div>
-                      <p className="text-[12px] text-[var(--neu-text-muted)] mt-0.5">
+                      <p className="text-[13px] sm:text-xs text-[var(--neu-text-muted)] mt-0.5">
                         {startDate || endDate || selectedShift !== null
                           ? `${startDate || endDate ? `Periode: ${startDate || 'Awal'} s/d ${endDate || 'Akhir'}` : 'Semua periode'}${
                               selectedShift !== null ? ` · Shift ${selectedShift}` : ''
                             }`
-                          : 'Monitoring tonase masuk, keluar & klasifikasi stok harian'}
+                          : <span className="hidden sm:inline">Monitoring tonase masuk, keluar &amp; klasifikasi stok harian</span>}
                       </p>
                     </div>
                   </div>
@@ -1113,9 +1119,11 @@ export default function Home() {
                     <div className="flex items-center justify-between gap-2 w-full">
                       <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                         <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)] shrink-0" />
-                        Total Inbound
+                        <span className="sm:hidden">Masuk</span>
+                        <span className="hidden sm:inline">Total Inbound</span>
                       </span>
-                      <span className="text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
+                      <span className="hidden sm:inline whitespace-nowrap text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
+                      <ChevronRight size={17} className="sm:hidden" aria-hidden="true" />
                     </div>
                     <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
                       {(filteredStats ? filteredStats.totalIncoming / 1000 : 0).toLocaleString('id-ID', {
@@ -1125,7 +1133,7 @@ export default function Home() {
                       <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">
-                      {filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi masuk
+                      {filteredStats?.incomingCount.toLocaleString('id-ID') || '0'} transaksi<span className="hidden sm:inline"> masuk</span>
                     </span>
                   </button>
 
@@ -1137,9 +1145,11 @@ export default function Home() {
                     <div className="flex items-center justify-between gap-2 w-full">
                       <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                         <span className="w-2 h-2 rounded-full bg-[var(--neu-red-bar)] shrink-0" />
-                        Total Outbound
+                        <span className="sm:hidden">Keluar</span>
+                        <span className="hidden sm:inline">Total Outbound</span>
                       </span>
-                      <span className="text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
+                      <span className="hidden sm:inline whitespace-nowrap text-[11px] font-bold text-[var(--neu-accent)]">Detail &rarr;</span>
+                      <ChevronRight size={17} className="sm:hidden" aria-hidden="true" />
                     </div>
                     <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
                       {(filteredStats ? filteredStats.totalOutgoing / 1000 : 0).toLocaleString('id-ID', {
@@ -1149,14 +1159,15 @@ export default function Home() {
                       <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
                     </div>
                     <span className="text-[11.5px] text-[var(--neu-text-muted)]">
-                      {filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi keluar
+                      {filteredStats?.outgoingCount.toLocaleString('id-ID') || '0'} transaksi<span className="hidden sm:inline"> keluar</span>
                     </span>
                   </button>
 
                   <div className="px-5 py-4 flex flex-col justify-between gap-1 text-left">
                     <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                       <span className="w-2 h-2 rounded-full bg-[var(--neu-accent)] shrink-0" />
-                      Net Flow
+                      <span className="sm:hidden">Selisih</span>
+                      <span className="hidden sm:inline">Net Flow</span>
                     </span>
                     <div
                       className={`text-[24px] sm:text-[26px] font-extrabold tabular-nums leading-tight mt-0.5 ${
@@ -1170,19 +1181,19 @@ export default function Home() {
                       })}{' '}
                       <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TON</span>
                     </div>
-                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Selisih masuk &amp; keluar</span>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Masuk − keluar</span>
                   </div>
 
                   <div className="px-5 py-4 flex flex-col justify-between gap-1 text-left">
                     <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold text-[var(--neu-text-muted)] uppercase tracking-wider">
                       <span className="w-2 h-2 rounded-full bg-[var(--neu-purple-bar)] shrink-0" />
-                      Total Transaksi
+                      <span className="hidden sm:inline">Total</span> Transaksi
                     </span>
                     <div className="text-[24px] sm:text-[26px] font-extrabold text-[var(--neu-text)] tabular-nums leading-tight mt-0.5">
                       {(filteredStats?.totalCount ?? filteredMovements.length).toLocaleString('id-ID')}{' '}
                       <span className="font-mono text-[11px] font-medium text-[var(--neu-text-muted)]">TRX</span>
                     </div>
-                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Total row data dari SAP</span>
+                    <span className="text-[11.5px] text-[var(--neu-text-muted)]">Total baris SAP</span>
                   </div>
                 </div>
 
@@ -1193,19 +1204,19 @@ export default function Home() {
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--neu-accent)]" />
                       PIPA NC
                     </span>
-                    <span className="text-[var(--neu-text-muted)]">
+                    <span className="nc-left text-[var(--neu-text-muted)]">
                       Grade C <strong className="text-[var(--neu-amber)] font-bold">{pipaNCStats.gradeC.toLocaleString('id-ID')}</strong>
                     </span>
-                    <span className="text-[var(--neu-text-muted)]">
+                    <span className="nc-right text-[var(--neu-text-muted)]">
                       Grade E <strong className="text-[var(--neu-red)] font-bold">{pipaNCStats.gradeE.toLocaleString('id-ID')}</strong>
                     </span>
-                    <span className="text-[var(--neu-text-muted)]">
-                      Total <strong className="text-[var(--neu-text)] font-bold">{pipaNCStats.totalItem.toLocaleString('id-ID')} item</strong>
+                    <span className="nc-total text-[var(--neu-text-muted)]">
+                      <span className="hidden sm:inline">Total </span>{pipaNCStats.totalItem.toLocaleString('id-ID')} item
                     </span>
-                    <span className="text-[var(--neu-text-muted)]">
-                      Qty <strong className="text-[var(--neu-text)] font-bold">{pipaNCStats.totalQty.toLocaleString('id-ID')} pc</strong>
+                    <span className="nc-left text-[var(--neu-text-muted)]">
+                      Jumlah <strong className="text-[var(--neu-text)] font-bold">{pipaNCStats.totalQty.toLocaleString('id-ID')} pc</strong>
                     </span>
-                    <span className="text-[var(--neu-text-muted)]">
+                    <span className="nc-right text-[var(--neu-text-muted)]">
                       Tonase{' '}
                       <strong className="text-[var(--neu-green)] font-bold">
                         {pipaNCStats.totalTonase.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} TON
@@ -1215,9 +1226,11 @@ export default function Home() {
                   <button
                     type="button"
                     onClick={() => router.push('/pipa-nc')}
+                    aria-label="Buka detail Pipa NC"
                     className="text-[11.5px] font-bold text-[var(--neu-accent)] hover:underline cursor-pointer shrink-0"
                   >
-                    Buka Detail Pipa NC &rarr;
+                    <span className="hidden sm:inline">Buka Detail Pipa NC &rarr;</span>
+                    <span className="sm:hidden inline-flex items-center gap-1">Detail <ChevronRight size={15} aria-hidden="true" /></span>
                   </button>
                 </div>
               </section>
@@ -1252,7 +1265,7 @@ export default function Home() {
               </section>
 
               {/* ─── Minimal Footer ─── */}
-              <footer className="pt-2 px-1 flex flex-col sm:flex-row items-center justify-between text-[11px] text-[var(--neu-text-muted)] gap-2">
+              <footer className="pt-2 px-1 flex flex-col sm:flex-row items-center justify-between text-[13px] sm:text-[11px] text-center text-[var(--neu-text-muted)] gap-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[var(--neu-green-bar)]" />
                   <span className="font-mono">Created By Ricky</span>
