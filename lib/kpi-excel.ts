@@ -865,7 +865,7 @@ export function parseKpiWorkbook(
  * Build a downloadable Excel template in official SPINDO SKF/MR/WHT/X/02 layout
  * (used both for empty template download and evaluated KPI export).
  */
-export function buildSpindoFormWorkbookBuffer(params?: {
+export interface SpindoFormWorkbookParams {
   employeeName?: string;
   absentNo?: string;
   periode?: number;
@@ -878,7 +878,17 @@ export function buildSpindoFormWorkbookBuffer(params?: {
   gradeScale?: KpiGradeThreshold[];
   signOff?: KpiSignOffConfig;
   entries?: KpiMonthlyEntryInput[];
-}): Buffer {
+}
+
+function buildSpindoFormWorksheet(params?: SpindoFormWorkbookParams): {
+  ws: XLSX.WorkSheet;
+  employeeName: string;
+  absentNo: string;
+  periode: number;
+  jabatan: string;
+  department: string;
+  summary: ReturnType<typeof computeAssessmentSummary>;
+} {
   const employeeName = params?.employeeName ?? 'NAMA KARYAWAN';
   const absentNo = params?.absentNo ?? 'KA 000';
   const periode = params?.periode ?? new Date().getFullYear();
@@ -1151,9 +1161,87 @@ export function buildSpindoFormWorkbookBuffer(params?: {
     { wch: 10 },
   ];
 
+  return { ws, employeeName, absentNo, periode, jabatan, department, summary };
+}
+
+function makeUniqueSheetName(raw: string, used: Set<string>): string {
+  const base = (raw.replace(/[\\/*?:[\]]/g, '').trim() || 'KPI_Form').slice(0, 27);
+  let candidate = base;
+  let seq = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = `_${seq}`;
+    candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
+    seq += 1;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function buildSpindoFormWorkbookBuffer(params?: SpindoFormWorkbookParams): Buffer {
+  const { ws, employeeName } = buildSpindoFormWorksheet(params);
   const wb = XLSX.utils.book_new();
   const safeSheet = employeeName.replace(/[\\/*?:[\]]/g, '').slice(0, 28) || 'KPI_Form';
   XLSX.utils.book_append_sheet(wb, ws, safeSheet);
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+/**
+ * Build a single multi-sheet Excel workbook containing a summary sheet ("Rekap KPI")
+ * followed by one full SPINDO KPI form sheet per employee.
+ */
+export function buildAllSpindoFormsWorkbookBuffer(items: SpindoFormWorkbookParams[]): Buffer {
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>(['rekap kpi']);
+
+  const built = items.map((item) => buildSpindoFormWorksheet(item));
+
+  const rekapAoa: (string | number | null)[][] = [
+    ['REKAP PENILAIAN KPI DEPARTEMEN WAREHOUSE (PT SPINDO Tbk)'],
+    [],
+    [
+      'No',
+      'Nama Karyawan',
+      'No. Absen',
+      'Jabatan',
+      'Department',
+      'Periode',
+      'Bulan Aktif',
+      'Rata-rata Skor',
+      'Grade',
+    ],
+    ...built.map((b, idx) => [
+      idx + 1,
+      b.employeeName,
+      b.absentNo || '-',
+      b.jabatan,
+      b.department,
+      b.periode,
+      b.summary.activeMonths,
+      b.summary.activeMonths > 0 ? b.summary.avgScore : null,
+      b.summary.activeMonths > 0 ? b.summary.finalGrade : '-',
+    ]),
+  ];
+  const rekapWs = XLSX.utils.aoa_to_sheet(rekapAoa);
+  rekapWs['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+  rekapWs['!cols'] = [
+    { wch: 5 },
+    { wch: 28 },
+    { wch: 12 },
+    { wch: 20 },
+    { wch: 14 },
+    { wch: 10 },
+    { wch: 12 },
+    { wch: 15 },
+    { wch: 10 },
+  ];
+  XLSX.utils.book_append_sheet(wb, rekapWs, 'Rekap KPI');
+
+  for (const b of built) {
+    const label = b.absentNo ? `${b.employeeName}_${b.absentNo}` : b.employeeName;
+    const sheetName = makeUniqueSheetName(label, usedSheetNames);
+    XLSX.utils.book_append_sheet(wb, b.ws, sheetName);
+  }
+
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 

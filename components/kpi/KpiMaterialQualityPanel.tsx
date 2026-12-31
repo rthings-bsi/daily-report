@@ -262,7 +262,7 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
   const totalPages = data ? Math.max(1, Math.ceil(data.totalRecords / data.limit)) : 1;
 
   return (
-    <div className="space-y-5">
+    <div className="kpi-panel space-y-4">
       {toast && (
         <div className="p-3.5 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2">
           <Check size={15} /> {toast}
@@ -270,13 +270,14 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
       )}
 
       {/* Top Controls */}
-      <div className="neu-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="kpi-toolbar flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Tahun
             </span>
             <select
+              aria-label="Tahun"
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
@@ -298,6 +299,7 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
               Gudang
             </span>
             <select
+              aria-label="Gudang"
               value={activeGudangId}
               disabled={gudangScope.lockedSingleGudang !== null}
               onChange={(e) => {
@@ -361,10 +363,10 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
       ) : (
         <>
           {/* 4 Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+          <div className="kpi-summary">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total NCR ({year})
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-text)] mt-1">
@@ -374,21 +376,23 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
                   {data?.summary.monthsWithData ?? 0} bulan terisi
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <ShieldCheck size={20} />
               </div>
             </div>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'closed'}
               onClick={() => {
                 setStatusFilter('closed');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter NCR berstatus CLOSED"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Status CLOSED
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
@@ -400,21 +404,23 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
                   {(data?.summary.totalClosed ?? 0).toLocaleString('id-ID')} NCR selesai close
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <CheckCircle2 size={20} />
               </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'open'}
               onClick={() => {
                 setStatusFilter('open');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter NCR berstatus OPEN"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Status OPEN (Pending)
                 </div>
                 <div
@@ -428,18 +434,18 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
                   {(data?.summary.totalOpen ?? 0).toLocaleString('id-ID')}
                 </div>
                 <div className="text-[11px] text-[var(--neu-accent)] font-semibold mt-0.5">
-                  Klik untuk lihat NCR OPEN →
+                  Lihat NCR terbuka
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-red)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <AlertTriangle size={20} />
               </div>
-            </div>
+            </button>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Rata2 Closing Rate &amp; Poin KPI
+                <div className="kpi-label">
+                  Rata-rata Closing Rate &amp; Poin KPI
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)]">
@@ -455,7 +461,7 @@ export const KpiMaterialQualityPanel: React.FC<KpiMaterialQualityPanelProps> = (
                   100%=15pt · ≤99%=12pt · ≤95%=9pt · &lt;90%=6pt
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-amber)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <RefreshCw size={18} />
               </div>
             </div>

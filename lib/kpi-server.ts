@@ -1086,7 +1086,8 @@ export type KpiModuleLinkKey =
   | 'wip_supply'
   | 'pick_stage'
   | 'material_quality'
-  | 'transaction_accuracy';
+  | 'transaction_accuracy'
+  | 'on_time_delivery';
 
 export interface KpiStoredSlowMovingPlan {
   owner: string;
@@ -1113,8 +1114,16 @@ function normalizeOwnerKey(owner: string): string {
   return owner.trim().toLowerCase();
 }
 
-export function kpiSlowMovingPlanKey(owner: string, year: number, gudangId: number): string {
-  return `kpi_sm_plan:${normalizeOwnerKey(owner)}:${year}:${gudangId}`;
+export type KpiSmPlanVariant = 'sm' | 'unfifo';
+
+export function kpiSlowMovingPlanKey(
+  owner: string,
+  year: number,
+  gudangId: number,
+  variant: KpiSmPlanVariant = 'sm'
+): string {
+  const prefix = variant === 'unfifo' ? 'kpi_unfifo_plan' : 'kpi_sm_plan';
+  return `${prefix}:${normalizeOwnerKey(owner)}:${year}:${gudangId}`;
 }
 
 export function kpiModuleLinkKey(
@@ -1128,11 +1137,12 @@ export function kpiModuleLinkKey(
 
 export async function getKpiSlowMovingPlanForOwner(
   client: PrismaLike,
-  params: { owner: string; year: number; gudangId: number }
+  params: { owner: string; year: number; gudangId: number; variant?: KpiSmPlanVariant }
 ): Promise<KpiStoredSlowMovingPlan | null> {
   const owner = params.owner.trim();
   if (!owner) return null;
-  const key = kpiSlowMovingPlanKey(owner, params.year, params.gudangId);
+  const variant: KpiSmPlanVariant = params.variant === 'unfifo' ? 'unfifo' : 'sm';
+  const key = kpiSlowMovingPlanKey(owner, params.year, params.gudangId, variant);
   const settingRow = await client.systemSetting.findUnique({ where: { key } });
   if (settingRow?.value) {
     const parsed = safeJsonParse<Partial<KpiStoredSlowMovingPlan> | null>(settingRow.value, null);
@@ -1147,6 +1157,10 @@ export async function getKpiSlowMovingPlanForOwner(
         updatedBy: parsed.updatedBy || owner,
       };
     }
+  }
+
+  if (variant === 'unfifo') {
+    return null;
   }
 
   if ('kpiSlowMovingPlan' in client && client.kpiSlowMovingPlan) {
@@ -1181,6 +1195,7 @@ export async function saveKpiSlowMovingPlanForOwnerTx(
     monthlyPlanKgJson: string;
     linkedAssessmentId: string | null;
     updatedBy: string;
+    variant?: KpiSmPlanVariant;
   }
 ): Promise<KpiStoredSlowMovingPlan> {
   const payload: KpiStoredSlowMovingPlan = {
@@ -1192,7 +1207,7 @@ export async function saveKpiSlowMovingPlanForOwnerTx(
     linkedAssessmentId: params.linkedAssessmentId,
     updatedBy: params.updatedBy,
   };
-  const key = kpiSlowMovingPlanKey(payload.owner, params.year, params.gudangId);
+  const key = kpiSlowMovingPlanKey(payload.owner, params.year, params.gudangId, params.variant ?? 'sm');
   await tx.systemSetting.upsert({
     where: { key },
     update: { value: JSON.stringify(payload) },
@@ -1675,13 +1690,63 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-const KPI_BUILTIN_TEMPLATES_SEED_KEY = 'kpi_seeded_operator_tpl_v3';
+const KPI_BUILTIN_TEMPLATES_SEED_KEY = 'kpi_seeded_operator_tpl_v4';
 let operatorTemplateSeedChecked = false;
 
 const BUILTIN_EXTRA_TEMPLATES = [
   { meta: OPERATOR_KPI_TEMPLATE_META, indicators: OPERATOR_KPI_INDICATORS },
   { meta: OPERATOR_LOADING_KPI_TEMPLATE_META, indicators: OPERATOR_LOADING_KPI_INDICATORS },
 ];
+
+function patchBuggyExact100Thresholds(indicators: KpiIndicatorRule[]): {
+  indicators: KpiIndicatorRule[];
+  changed: boolean;
+} {
+  let changed = false;
+  const next = indicators.map((ind) => {
+    const hasBug = ind.thresholds.some(
+      (t) =>
+        t.tier === 'Very good' &&
+        t.enabled &&
+        t.displayLabel?.trim() === '= 100%' &&
+        t.min === 98 &&
+        t.minInclusive === false
+    );
+    if (!hasBug) return ind;
+    changed = true;
+    return {
+      ...ind,
+      thresholds: ind.thresholds.map((t) => {
+        if (
+          t.tier === 'Optimal' &&
+          t.enabled &&
+          t.min === 96 &&
+          t.minInclusive === false &&
+          t.max === 98 &&
+          t.maxInclusive === true
+        ) {
+          return {
+            ...t,
+            displayLabel: '> 96% - < 100%',
+            max: 100,
+            maxInclusive: false,
+          };
+        }
+        if (
+          t.tier === 'Very good' &&
+          t.enabled &&
+          t.displayLabel?.trim() === '= 100%' &&
+          t.min === 98 &&
+          t.minInclusive === false
+        ) {
+          return { ...t, min: 100, minInclusive: true };
+        }
+        return t;
+      }),
+    };
+  });
+  return { indicators: next, changed };
+}
 
 /** Seed/sync built-in Operator & Operator Loading KPI templates once per version (sentinel prevents recreating if an admin removes them later). */
 export async function ensureOperatorKpiTemplate(): Promise<boolean> {
@@ -1721,6 +1786,81 @@ export async function ensureOperatorKpiTemplate(): Promise<boolean> {
       }
     }
 
+    // One-time repair for existing assessments copied from the buggy `Very good = 100% (min: 98)` rule
+    const assessments = await prisma.kpiAssessment.findMany({
+      include: { entries: true },
+    });
+    for (const row of assessments) {
+      const rawInds = safeJsonParse<KpiIndicatorRule[]>(row.indicatorsJson, []);
+      const patched = patchBuggyExact100Thresholds(rawInds);
+      if (!patched.changed) continue;
+      const gradeScale = safeJsonParse<KpiGradeThreshold[]>(
+        row.gradeScaleJson,
+        DEFAULT_KPI_GRADE_SCALE
+      );
+      const evaluatedEntries: KpiComputedEntry[] = row.entries.map((e) => {
+        const ind = patched.indicators.find((i) => i.code === e.indicatorCode);
+        if (!ind) {
+          return {
+            indicatorCode: e.indicatorCode,
+            month: e.month,
+            numerator: e.numerator,
+            denominator: e.denominator,
+            achievementPct: e.achievementPct,
+            tier: (e.tier as KpiTierName | null) ?? null,
+            tierScore: (e.tierScore as KpiTierScore | null) ?? null,
+            points: e.points,
+            notes: e.notes,
+          };
+        }
+        return {
+          ...evaluateKpiEntry(
+            {
+              indicatorCode: e.indicatorCode,
+              month: e.month,
+              numerator: e.numerator,
+              denominator: e.denominator,
+              achievementPct: e.achievementPct,
+              notes: e.notes,
+            },
+            ind
+          ),
+          notes: e.notes,
+        };
+      });
+      const summary = computeAssessmentSummary(
+        patched.indicators,
+        evaluatedEntries,
+        gradeScale
+      );
+      await prisma.$transaction(async (tx) => {
+        await tx.kpiAssessment.update({
+          where: { id: row.id },
+          data: {
+            indicatorsJson: JSON.stringify(patched.indicators),
+            avgScore: summary.avgScore,
+            finalGrade: summary.finalGrade,
+            activeMonths: summary.activeMonths,
+            monthlySummaryJson: JSON.stringify(summary.monthlySummary),
+          },
+        });
+        for (let i = 0; i < row.entries.length; i++) {
+          const entry = row.entries[i];
+          const evalRes = evaluatedEntries[i];
+          await tx.kpiMonthlyEntry.update({
+            where: { id: entry.id },
+            data: {
+              achievementPct: evalRes.achievementPct,
+              tier: evalRes.tier,
+              tierScore: evalRes.tierScore,
+              points: evalRes.points,
+            },
+          });
+        }
+      }, KPI_TX_OPTIONS);
+    }
+
+    await invalidateKpiCaches(prisma);
     await prisma.systemSetting.upsert({
       where: { key: KPI_BUILTIN_TEMPLATES_SEED_KEY },
       update: { value: '1' },

@@ -56,7 +56,7 @@ function sanitizeClientSlowMovingRows(rawRows: unknown[]): SlowMovingParsedRow[]
       material: typeof r.material === 'string' ? r.material.trim() : '',
       batch: typeof r.batch === 'string' ? r.batch.trim() : '',
       pasm: (typeof r.pasm === 'string' ? r.pasm : 'SLOW').trim().toUpperCase() || 'SLOW',
-      unfifo: typeof r.unfifo === 'string' ? r.unfifo.trim() : '',
+      unfifo: typeof r.unfifo === 'string' ? r.unfifo.trim().toUpperCase() : '',
       stokBom: roundTo(Number.isFinite(stokBomNum) ? stokBomNum : 0, 4),
       stockEomKg: roundTo(Number.isFinite(stockEomNum) ? stockEomNum : 0, 4),
     });

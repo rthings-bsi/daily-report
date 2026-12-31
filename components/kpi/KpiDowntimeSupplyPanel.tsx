@@ -378,7 +378,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
   const totalPages = data ? Math.max(1, Math.ceil(data.totalRecords / data.limit)) : 1;
 
   return (
-    <div className="space-y-5">
+    <div className="kpi-panel space-y-4">
       {toast && (
         <div className="p-3.5 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2">
           <Check size={15} /> {toast}
@@ -386,13 +386,14 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
       )}
 
       {/* Top Controls */}
-      <div className="neu-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="kpi-toolbar flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Tahun
             </span>
             <select
+              aria-label="Tahun"
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
@@ -414,6 +415,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
               Gudang
             </span>
             <select
+              aria-label="Gudang"
               value={activeGudangId}
               disabled={gudangScope.lockedSingleGudang !== null}
               onChange={(e) => {
@@ -455,7 +457,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
             download="Template_Downtime_Supply_SPINDO.xlsx"
             className="h-9 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-1.5"
           >
-            <Download size={13} /> Template Supply
+            <Download size={13} /> Template<span className="max-sm:sr-only">Supply</span>
           </a>
           {canManage && (
             <button
@@ -483,10 +485,10 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
       ) : (
         <>
           {/* 4 Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+          <div className="kpi-summary">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total Transaksi Supply ({year})
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-text)] mt-1">
@@ -496,14 +498,14 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
                   {data?.summary.monthsWithData ?? 0} bulan terisi
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <Timer size={20} />
               </div>
             </div>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   WIP Supply Rate (% On-Time)
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-green)] mt-1">
@@ -513,21 +515,23 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
                   {(data?.summary.totalOnTime ?? 0).toLocaleString('id-ID')} tepat waktu (0 mnt)
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <CheckCircle2 size={20} />
               </div>
             </div>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'downtime'}
               onClick={() => {
                 setStatusFilter('downtime');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter kejadian downtime (> 0 menit)"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total Downtime Supply
                 </div>
                 <div
@@ -544,18 +548,18 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
                   </span>
                 </div>
                 <div className="text-[11px] text-[var(--neu-accent)] font-semibold mt-0.5">
-                  Klik untuk lihat baris downtime →
+                  Lihat kejadian downtime
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-red)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <AlertTriangle size={20} />
               </div>
-            </div>
+            </button>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Rata2 KPI WIP Supply Rate
+                <div className="kpi-label">
+                  Rata-rata KPI WIP Supply Rate
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)]">
@@ -571,7 +575,7 @@ export const KpiDowntimeSupplyPanel: React.FC<KpiDowntimeSupplyPanelProps> = ({
                   100%=10pt · &gt;98%=8pt · &gt;96%=6pt · ≤96%=4pt
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-amber)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <RefreshCw size={18} />
               </div>
             </div>

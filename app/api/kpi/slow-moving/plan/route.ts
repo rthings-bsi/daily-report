@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
       linkedAssessmentId?: string | null;
       syncToAssessment?: boolean;
       owner?: string;
+      unfifoOnly?: boolean;
     };
 
     if (!body.year || !Number.isInteger(body.year) || body.year < 2020) {
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest) {
           monthlyPlanKgJson: JSON.stringify(cleanPlan),
           linkedAssessmentId,
           updatedBy: ctx.username,
+          variant: body.unfifoOnly ? 'unfifo' : 'sm',
         });
 
         let syncedAssessment = null;
@@ -98,6 +100,7 @@ export async function POST(req: NextRequest) {
               assessmentId: linkedAssessmentId,
               ownerUsername: dataOwnerUsername,
               planOwnerUsername: owner,
+              unfifoOnly: body.unfifoOnly,
             });
           }
         }

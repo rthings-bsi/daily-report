@@ -262,7 +262,7 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
   const totalPages = data ? Math.max(1, Math.ceil(data.totalRecords / data.limit)) : 1;
 
   return (
-    <div className="space-y-5">
+    <div className="kpi-panel space-y-4">
       {toast && (
         <div className="p-3.5 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2">
           <Check size={15} /> {toast}
@@ -270,13 +270,14 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
       )}
 
       {/* Top Controls */}
-      <div className="neu-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="kpi-toolbar flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Tahun
             </span>
             <select
+              aria-label="Tahun"
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
@@ -298,6 +299,7 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
               Gudang
             </span>
             <select
+              aria-label="Gudang"
               value={activeGudangId}
               disabled={gudangScope.lockedSingleGudang !== null}
               onChange={(e) => {
@@ -331,7 +333,7 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
             download="Template_Change_Batch_SPINDO.xlsx"
             className="h-9 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-1.5"
           >
-            <Download size={13} /> Template MB51 309
+            <Download size={13} /> Template<span className="max-sm:sr-only">MB51 309</span>
           </a>
           {canManage && (
             <button
@@ -359,10 +361,10 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
       ) : (
         <>
           {/* 4 Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+          <div className="kpi-summary">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total Pasangan 309 ({year})
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-text)] mt-1">
@@ -372,21 +374,23 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
                   {data?.summary.monthsWithData ?? 0} bulan terisi
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <ArrowLeftRight size={20} />
               </div>
             </div>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'change_batch'}
               onClick={() => {
                 setStatusFilter('change_batch');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter temuan Full Change Batch (Error)"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Change Batch (Error)
                 </div>
                 <div
@@ -400,42 +404,44 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
                   {(data?.summary.totalChangeBatch ?? 0).toLocaleString('id-ID')}
                 </div>
                 <div className="text-[11px] text-[var(--neu-text-muted)] mt-0.5 font-mono">
-                  Rate: {fmtPctId(data?.summary.overallErrorRatePct)} · klik filter →
+                  Rate: {fmtPctId(data?.summary.overallErrorRatePct)}
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-red)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <AlertTriangle size={20} />
               </div>
-            </div>
+            </button>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'change_grade'}
               onClick={() => {
                 setStatusFilter('change_grade');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter transaksi Change Grade (bukan error)"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Change Grade (Bukan Error)
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-green)] mt-1">
                   {(data?.summary.totalChangeGrade ?? 0).toLocaleString('id-ID')}
                 </div>
                 <div className="text-[11px] text-[var(--neu-text-muted)] mt-0.5">
-                  Hanya ubah huruf grade akhir · klik →
+                  Hanya huruf grade akhir berubah
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <CheckCircle2 size={20} />
               </div>
-            </div>
+            </button>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Rata2 KPI Change Batch
+                <div className="kpi-label">
+                  Rata-rata KPI Change Batch
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)]">
@@ -451,7 +457,7 @@ export const KpiChangeBatchPanel: React.FC<KpiChangeBatchPanelProps> = ({
                   Target: 0% = 20 pt · &gt;0% = 8 pt
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-amber)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <RefreshCw size={18} />
               </div>
             </div>

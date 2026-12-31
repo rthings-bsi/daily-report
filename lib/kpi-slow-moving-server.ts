@@ -4,6 +4,8 @@ import {
   computeSlowMovingMonthlyMetrics,
   computeSlowMovingOutByMonth,
   getDefaultPemanfaatanSmRule,
+  isUnfifoRateIndicator,
+  isUnfifoValue,
 } from './kpi-slow-moving';
 import {
   applySyncedKpiEntriesTx,
@@ -11,6 +13,7 @@ import {
   formatKpiModuleScopeLabel,
   getKpiSlowMovingPlanForOwner,
   serializeKpiAssessment,
+  type KpiSmPlanVariant,
   type KpiStoredSlowMovingPlan,
   type PrismaLike,
   type SerializedKpiAssessment,
@@ -26,6 +29,7 @@ export async function collectSlowMovingSyncEntries(
     planOwnerUsername?: string;
     indicators: KpiIndicatorRule[];
     existingPlan?: KpiStoredSlowMovingPlan | null;
+    unfifoOnly?: boolean;
   }
 ): Promise<{
   entries: KpiMonthlyEntryInput[];
@@ -38,26 +42,41 @@ export async function collectSlowMovingSyncEntries(
     return { entries: [], planRow: null, skipped: true, hasPlan: false };
   }
 
+  const useUnfifo = params.unfifoOnly ?? isUnfifoRateIndicator(rule);
+  const planVariant: KpiSmPlanVariant = useUnfifo ? 'unfifo' : 'sm';
+
   let planRow: KpiStoredSlowMovingPlan | null = null;
   if (params.existingPlan !== undefined) {
     planRow = params.existingPlan;
   } else {
-    if (params.planOwnerUsername && params.planOwnerUsername !== params.ownerUsername) {
-      const selfPlan = await getKpiSlowMovingPlanForOwner(client, {
-        owner: params.planOwnerUsername,
+    const readPlan = async (targetOwner: string): Promise<KpiStoredSlowMovingPlan | null> => {
+      const primary = await getKpiSlowMovingPlanForOwner(client, {
+        owner: targetOwner,
         year: params.year,
         gudangId: params.gudangId,
+        variant: planVariant,
       });
+      if (primary && primary.monthlyPlanKgJson !== '{}') return primary;
+      if (useUnfifo) {
+        const fallback = await getKpiSlowMovingPlanForOwner(client, {
+          owner: targetOwner,
+          year: params.year,
+          gudangId: params.gudangId,
+          variant: 'sm',
+        });
+        if (fallback) return fallback;
+      }
+      return primary;
+    };
+
+    if (params.planOwnerUsername && params.planOwnerUsername !== params.ownerUsername) {
+      const selfPlan = await readPlan(params.planOwnerUsername);
       if (selfPlan && selfPlan.monthlyPlanKgJson !== '{}') {
         planRow = selfPlan;
       }
     }
     if (!planRow) {
-      planRow = await getKpiSlowMovingPlanForOwner(client, {
-        owner: params.ownerUsername,
-        year: params.year,
-        gudangId: params.gudangId,
-      });
+      planRow = await readPlan(params.ownerUsername);
     }
   }
   if (!planRow) {
@@ -98,7 +117,7 @@ export async function collectSlowMovingSyncEntries(
     month: 12,
   };
 
-  const [currentYearRows, prevDecRows] = await Promise.all([
+  const [rawCurrentYearRows, rawPrevDecRows] = await Promise.all([
     client.kpiSlowMovingRecord.findMany({
       where: scopeWhere,
       select: {
@@ -106,6 +125,7 @@ export async function collectSlowMovingSyncEntries(
         gudangId: true,
         material: true,
         batch: true,
+        unfifo: true,
         stokBom: true,
         stockEomKg: true,
       },
@@ -117,11 +137,19 @@ export async function collectSlowMovingSyncEntries(
         gudangId: true,
         material: true,
         batch: true,
+        unfifo: true,
         stokBom: true,
         stockEomKg: true,
       },
     }),
   ]);
+
+  const currentYearRows = useUnfifo
+    ? rawCurrentYearRows.filter((r) => isUnfifoValue(r.unfifo))
+    : rawCurrentYearRows;
+  const prevDecRows = useUnfifo
+    ? rawPrevDecRows.filter((r) => isUnfifoValue(r.unfifo))
+    : rawPrevDecRows;
 
   const { monthlyInputs, prevYearDecEomKg } = computeSlowMovingOutByMonth(
     prevDecRows,
@@ -146,7 +174,9 @@ export async function collectSlowMovingSyncEntries(
         numerator: mRow.pengeluaranKg,
         denominator: mRow.planKg,
         achievementPct: mRow.achievementPct,
-        notes: `Auto dari Slow Moving (${scopeLabel})`,
+        notes: useUnfifo
+          ? `Auto dari UNFIFO Rate (${scopeLabel} · filter UNFIFO)`
+          : `Auto dari Slow Moving (${scopeLabel})`,
       });
     }
   }
@@ -163,6 +193,7 @@ export async function syncSlowMovingPlanToAssessmentTx(
     assessmentId: string;
     ownerUsername?: string;
     planOwnerUsername?: string;
+    unfifoOnly?: boolean;
   }
 ): Promise<SerializedKpiAssessment | null> {
   const assessmentRow = await tx.kpiAssessment.findUnique({
@@ -180,6 +211,7 @@ export async function syncSlowMovingPlanToAssessmentTx(
     ownerUsername: owner,
     planOwnerUsername: params.planOwnerUsername,
     indicators: assessment.indicators,
+    unfifoOnly: params.unfifoOnly,
   });
   if (collected.skipped || !collected.planRow) return null;
 

@@ -68,7 +68,7 @@ export const EDIT_PERMISSIONS: AppEditPermission[] = [
     name: 'Kelola Data Tab Pendukung KPI',
     category: 'Penilaian KPI',
     moduleId: 'kpi',
-    description: 'Penanda role Pengelola Data KPI: upload/hapus data Slow Moving, SETL, Downtime Supply, Change Batch, Pick & Stage, NCR, & rencana SM',
+    description: 'Penanda role SPV / Pengelola Data KPI: upload/hapus data Slow Moving, SETL, Downtime Supply, Change Batch, Pick & Stage, NCR, rencana SM, serta approval pengajuan perubahan sesuai gudang role',
   },
   {
     id: 'kpi:manage-master',

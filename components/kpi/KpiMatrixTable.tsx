@@ -46,14 +46,85 @@ interface KpiMatrixTableProps {
   onDeleted: (id: string) => void;
 }
 
-interface EditingCellState {
-  indicator: KpiIndicatorRule;
-  month: number;
+interface MonthDraft {
   numerator: string;
   denominator: string;
   achievementPct: string;
   notes: string;
   inputMode: 'direct' | 'raw';
+}
+
+interface EditingCellState {
+  indicator: KpiIndicatorRule;
+  month: number;
+  drafts: Record<number, MonthDraft>;
+  initialDrafts: Record<number, MonthDraft>;
+}
+
+function buildEntryPayload(
+  indicatorCode: string,
+  month: number,
+  draft: MonthDraft
+) {
+  const notes = draft.notes.trim() || null;
+  if (draft.inputMode === 'raw') {
+    const num = draft.numerator.trim() === '' ? null : Number(draft.numerator);
+    const den = draft.denominator.trim() === '' ? null : Number(draft.denominator);
+    if (num === null && den === null) {
+      return {
+        indicatorCode,
+        month,
+        numerator: null,
+        denominator: null,
+        achievementPct: null,
+        notes: null,
+      };
+    }
+    return {
+      indicatorCode,
+      month,
+      numerator: num,
+      denominator: den,
+      notes,
+    };
+  }
+  const ach = draft.achievementPct.trim() === '' ? null : Number(draft.achievementPct);
+  if (ach === null) {
+    return {
+      indicatorCode,
+      month,
+      numerator: null,
+      denominator: null,
+      achievementPct: null,
+      notes: null,
+    };
+  }
+  return {
+    indicatorCode,
+    month,
+    numerator: null,
+    denominator: null,
+    achievementPct: ach,
+    notes,
+  };
+}
+
+function isMonthDraftDirty(
+  indicatorCode: string,
+  month: number,
+  draft: MonthDraft,
+  initial: MonthDraft
+): boolean {
+  return (
+    JSON.stringify(buildEntryPayload(indicatorCode, month, draft)) !==
+    JSON.stringify(buildEntryPayload(indicatorCode, month, initial))
+  );
+}
+
+function hasMonthDraftValue(draft: MonthDraft): boolean {
+  return draft.inputMode === 'raw'
+    ? draft.numerator.trim() !== '' || draft.denominator.trim() !== ''
+    : draft.achievementPct.trim() !== '';
 }
 
 export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
@@ -139,36 +210,87 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
 
   const openCellEditor = (ind: KpiIndicatorRule, month: number) => {
     if (!canEditIndicator(ind.code)) return;
-    const existing = entryMap.get(`${ind.code}:${month}`);
-    const hasRaw =
-      existing &&
-      (existing.numerator !== null || existing.denominator !== null);
-    const defaultToRaw = Boolean(hasRaw || (!existing && MANUAL_KPI_INDICATOR_CODES.has(ind.code)));
+    const drafts: Record<number, MonthDraft> = {};
+    const initialDrafts: Record<number, MonthDraft> = {};
+    for (let m = 1; m <= 12; m++) {
+      const existing = entryMap.get(`${ind.code}:${m}`);
+      const hasRaw =
+        existing &&
+        (existing.numerator !== null || existing.denominator !== null);
+      const defaultToRaw = Boolean(hasRaw || (!existing && MANUAL_KPI_INDICATOR_CODES.has(ind.code)));
+      const d: MonthDraft = {
+        numerator:
+          existing?.numerator !== null && existing?.numerator !== undefined
+            ? String(existing.numerator)
+            : '',
+        denominator:
+          existing?.denominator !== null && existing?.denominator !== undefined
+            ? String(existing.denominator)
+            : '',
+        achievementPct:
+          existing?.achievementPct !== null && existing?.achievementPct !== undefined
+            ? String(existing.achievementPct)
+            : '',
+        notes: existing?.notes ?? '',
+        inputMode: defaultToRaw ? 'raw' : 'direct',
+      };
+      drafts[m] = d;
+      initialDrafts[m] = { ...d };
+    }
     setEditingCell({
       indicator: ind,
       month,
-      numerator: existing?.numerator !== null && existing?.numerator !== undefined ? String(existing.numerator) : '',
-      denominator:
-        existing?.denominator !== null && existing?.denominator !== undefined ? String(existing.denominator) : '',
-      achievementPct:
-        existing?.achievementPct !== null && existing?.achievementPct !== undefined
-          ? String(existing.achievementPct)
-          : '',
-      notes: existing?.notes ?? '',
-      inputMode: defaultToRaw ? 'raw' : 'direct',
+      drafts,
+      initialDrafts,
+    });
+  };
+
+  const activeDraft: MonthDraft | null = editingCell
+    ? editingCell.drafts[editingCell.month] ?? null
+    : null;
+
+  const dirtyMonths = useMemo(() => {
+    if (!editingCell) return [] as number[];
+    const list: number[] = [];
+    for (let m = 1; m <= 12; m++) {
+      if (
+        isMonthDraftDirty(
+          editingCell.indicator.code,
+          m,
+          editingCell.drafts[m],
+          editingCell.initialDrafts[m]
+        )
+      ) {
+        list.push(m);
+      }
+    }
+    return list;
+  }, [editingCell]);
+
+  const updateActiveDraft = (patch: Partial<MonthDraft>) => {
+    setEditingCell((prev) => {
+      if (!prev) return prev;
+      const current = prev.drafts[prev.month];
+      return {
+        ...prev,
+        drafts: {
+          ...prev.drafts,
+          [prev.month]: { ...current, ...patch },
+        },
+      };
     });
   };
 
   const switchEditorMonth = (nextMonth: number) => {
     if (!editingCell || nextMonth < 1 || nextMonth > 12) return;
-    openCellEditor(editingCell.indicator, nextMonth);
+    setEditingCell((prev) => (prev ? { ...prev, month: nextMonth } : prev));
   };
 
   const liveCellEvaluation = useMemo(() => {
-    if (!editingCell) return null;
-    if (editingCell.inputMode === 'raw') {
-      const num = editingCell.numerator.trim() === '' ? null : Number(editingCell.numerator);
-      const den = editingCell.denominator.trim() === '' ? null : Number(editingCell.denominator);
+    if (!editingCell || !activeDraft) return null;
+    if (activeDraft.inputMode === 'raw') {
+      const num = activeDraft.numerator.trim() === '' ? null : Number(activeDraft.numerator);
+      const den = activeDraft.denominator.trim() === '' ? null : Number(activeDraft.denominator);
       if (num === null || Number.isNaN(num)) return null;
       if (den !== null && Number.isNaN(den)) return null;
       return evaluateKpiEntry(
@@ -181,7 +303,7 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
         editingCell.indicator
       );
     } else {
-      const ach = editingCell.achievementPct.trim() === '' ? null : Number(editingCell.achievementPct);
+      const ach = activeDraft.achievementPct.trim() === '' ? null : Number(activeDraft.achievementPct);
       if (ach === null || Number.isNaN(ach)) return null;
       return evaluateKpiEntry(
         {
@@ -192,46 +314,23 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
         editingCell.indicator
       );
     }
-  }, [editingCell]);
+  }, [editingCell, activeDraft]);
 
-  const handleSaveCell = async (clear = false) => {
+  const handleSaveCell = async () => {
     if (!editingCell) return;
+    const entriesToSave = dirtyMonths.map((m) =>
+      buildEntryPayload(editingCell.indicator.code, m, editingCell.drafts[m])
+    );
+    if (entriesToSave.length === 0) {
+      setEditingCell(null);
+      return;
+    }
     setSavingCell(true);
     try {
-      const payloadEntry = clear
-        ? {
-            indicatorCode: editingCell.indicator.code,
-            month: editingCell.month,
-            numerator: null,
-            denominator: null,
-            achievementPct: null,
-            notes: null,
-          }
-        : editingCell.inputMode === 'raw'
-          ? {
-              indicatorCode: editingCell.indicator.code,
-              month: editingCell.month,
-              numerator: editingCell.numerator.trim() === '' ? null : Number(editingCell.numerator),
-              denominator:
-                editingCell.denominator.trim() === '' ? null : Number(editingCell.denominator),
-              notes: editingCell.notes.trim() || null,
-            }
-          : {
-              indicatorCode: editingCell.indicator.code,
-              month: editingCell.month,
-              numerator: null,
-              denominator: null,
-              achievementPct:
-                editingCell.achievementPct.trim() === ''
-                  ? null
-                  : Number(editingCell.achievementPct),
-              notes: editingCell.notes.trim() || null,
-            };
-
       const res = await fetch(`/api/kpi/${assessment.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: [payloadEntry] }),
+        body: JSON.stringify({ entries: entriesToSave }),
       });
       const updated = await parseApiJson<KpiAssessmentDTO & { error?: string }>(res);
       if (!res.ok) throw new Error(updated.error || 'Gagal menyimpan nilai');
@@ -771,27 +870,20 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
         </div>
       </div>
 
-      {/* Inline Cell Editor Modal */}
-      {editingCell && (
+      {/* Inline Cell Editor Modal (Multi-Month Draft Batch Save) */}
+      {editingCell && activeDraft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-[2px] print:hidden">
           <div className="absolute inset-0" onClick={() => setEditingCell(null)} />
           <div className="relative w-full max-w-md neu-float p-5 space-y-4 z-10">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={editingCell.month}
-                    onChange={(e) => switchEditorMonth(Number(e.target.value))}
-                    aria-label="Pilih bulan"
-                    className="neu-input h-7 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer"
-                  >
-                    {KPI_MONTHS.map((label, idx) => (
-                      <option key={label} value={idx + 1}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="neu-chip font-mono">{assessment.periode}</span>
+                  {dirtyMonths.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]">
+                      {dirtyMonths.length} bulan belum disimpan
+                    </span>
+                  )}
                 </div>
                 <h4 className="text-sm font-extrabold text-[var(--neu-text)] mt-2">
                   {editingCell.indicator.name}
@@ -803,20 +895,59 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingCell(null)}
-                className="p-1.5 rounded-xl neu-btn text-[var(--neu-text-muted)] cursor-pointer"
+                className="p-1.5 rounded-xl neu-btn text-[var(--neu-text-muted)] cursor-pointer shrink-0"
               >
                 <X size={15} />
               </button>
+            </div>
+
+            {/* Quick Month Switcher (Jan–Des) — edits stay in draft until Simpan */}
+            <div className="grid grid-cols-6 gap-1.5">
+              {KPI_MONTHS_SHORT.map((shortLabel, idx) => {
+                const m = idx + 1;
+                const isSelected = editingCell.month === m;
+                const isDirty = dirtyMonths.includes(m);
+                const hasVal = hasMonthDraftValue(editingCell.drafts[m]);
+                return (
+                  <button
+                    key={shortLabel}
+                    type="button"
+                    onClick={() => switchEditorMonth(m)}
+                    title={`${KPI_MONTHS[idx]}${isDirty ? ' (diubah)' : hasVal ? ' (terisi)' : ''}`}
+                    className={cn(
+                      'relative h-8 rounded-lg text-[11px] font-bold cursor-pointer transition-all',
+                      isSelected
+                        ? 'neu-btn-primary'
+                        : isDirty
+                          ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)] border border-[var(--neu-accent-border)]'
+                          : hasVal
+                            ? 'bg-[var(--neu-surface)] text-[var(--neu-text)] border border-[var(--neu-border)]'
+                            : 'neu-inset-sm text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
+                    )}
+                  >
+                    {shortLabel}
+                    {(isDirty || hasVal) && !isSelected && (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'absolute top-1 right-1 w-1.5 h-1.5 rounded-full',
+                          isDirty ? 'bg-[var(--neu-accent)]' : 'bg-[var(--neu-green-bar)]'
+                        )}
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             {/* Input Mode Switcher */}
             <div className="neu-inset-sm p-1 rounded-xl flex text-xs font-bold">
               <button
                 type="button"
-                onClick={() => setEditingCell((p) => (p ? { ...p, inputMode: 'direct' } : p))}
+                onClick={() => updateActiveDraft({ inputMode: 'direct' })}
                 className={cn(
                   'flex-1 py-1.5 rounded-lg cursor-pointer',
-                  editingCell.inputMode === 'direct'
+                  activeDraft.inputMode === 'direct'
                     ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                     : 'text-[var(--neu-text-muted)]'
                 )}
@@ -825,10 +956,10 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setEditingCell((p) => (p ? { ...p, inputMode: 'raw' } : p))}
+                onClick={() => updateActiveDraft({ inputMode: 'raw' })}
                 className={cn(
                   'flex-1 py-1.5 rounded-lg cursor-pointer',
-                  editingCell.inputMode === 'raw'
+                  activeDraft.inputMode === 'raw'
                     ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                     : 'text-[var(--neu-text-muted)]'
                 )}
@@ -837,18 +968,16 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
               </button>
             </div>
 
-            {editingCell.inputMode === 'direct' ? (
+            {activeDraft.inputMode === 'direct' ? (
               <div>
                 <label className="block text-[11px] font-bold text-[var(--neu-text-secondary)] mb-1">
-                  Achievement (%)
+                  Achievement (%) — {KPI_MONTHS[editingCell.month - 1]}
                 </label>
                 <input
                   type="number"
                   step="0.01"
-                  value={editingCell.achievementPct}
-                  onChange={(e) =>
-                    setEditingCell((p) => (p ? { ...p, achievementPct: e.target.value } : p))
-                  }
+                  value={activeDraft.achievementPct}
+                  onChange={(e) => updateActiveDraft({ achievementPct: e.target.value })}
                   placeholder="Contoh: 99.5"
                   className="neu-input w-full h-10 px-3 rounded-xl text-sm font-mono font-bold"
                 />
@@ -862,10 +991,8 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                   <input
                     type="number"
                     step="0.01"
-                    value={editingCell.numerator}
-                    onChange={(e) =>
-                      setEditingCell((p) => (p ? { ...p, numerator: e.target.value } : p))
-                    }
+                    value={activeDraft.numerator}
+                    onChange={(e) => updateActiveDraft({ numerator: e.target.value })}
                     className="neu-input w-full h-10 px-3 rounded-xl text-sm font-mono font-bold"
                   />
                 </div>
@@ -876,10 +1003,8 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                   <input
                     type="number"
                     step="0.01"
-                    value={editingCell.denominator}
-                    onChange={(e) =>
-                      setEditingCell((p) => (p ? { ...p, denominator: e.target.value } : p))
-                    }
+                    value={activeDraft.denominator}
+                    onChange={(e) => updateActiveDraft({ denominator: e.target.value })}
                     className="neu-input w-full h-10 px-3 rounded-xl text-sm font-mono font-bold"
                   />
                 </div>
@@ -892,8 +1017,8 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
               </label>
               <input
                 type="text"
-                value={editingCell.notes}
-                onChange={(e) => setEditingCell((p) => (p ? { ...p, notes: e.target.value } : p))}
+                value={activeDraft.notes}
+                onChange={(e) => updateActiveDraft({ notes: e.target.value })}
                 placeholder="Keterangan kendala atau detail..."
                 className="neu-input w-full h-9 px-3 rounded-xl text-xs"
               />
@@ -903,18 +1028,18 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
             <div className="p-3.5 rounded-2xl neu-inset-sm flex items-center justify-between gap-3">
               <div>
                 <div className="text-[10px] font-bold uppercase text-[var(--neu-text-muted)]">
-                  Preview Perhitungan Sistem
+                  Preview {KPI_MONTHS[editingCell.month - 1]}
                 </div>
                 <div className="text-xs font-mono font-bold text-[var(--neu-text)] mt-0.5">
                   Ach:{' '}
                   {liveCellEvaluation?.achievementPct !== null &&
                   liveCellEvaluation?.achievementPct !== undefined
                     ? fmtPctId(liveCellEvaluation.achievementPct)
-                    : editingCell.inputMode === 'raw' && editingCell.numerator
+                    : activeDraft.inputMode === 'raw' && activeDraft.numerator
                       ? fmtPctId(
                           computeAchievementPct(
-                            Number(editingCell.numerator),
-                            editingCell.denominator ? Number(editingCell.denominator) : null,
+                            Number(activeDraft.numerator),
+                            activeDraft.denominator ? Number(activeDraft.denominator) : null,
                             null
                           )
                         )
@@ -944,7 +1069,15 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
               <button
                 type="button"
                 disabled={savingCell}
-                onClick={() => handleSaveCell(true)}
+                onClick={() =>
+                  updateActiveDraft({
+                    numerator: '',
+                    denominator: '',
+                    achievementPct: '',
+                    notes: '',
+                  })
+                }
+                title={`Kosongkan draft bulan ${KPI_MONTHS[editingCell.month - 1]}`}
                 className="h-9 px-3 rounded-xl text-xs font-bold neu-btn text-[var(--neu-red)] cursor-pointer"
               >
                 Kosongkan
@@ -960,11 +1093,11 @@ export const KpiMatrixTable: React.FC<KpiMatrixTableProps> = ({
                 <button
                   type="button"
                   disabled={savingCell}
-                  onClick={() => handleSaveCell(false)}
+                  onClick={() => void handleSaveCell()}
                   className="h-9 px-4 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
                 >
                   {savingCell ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                  Simpan
+                  {dirtyMonths.length > 1 ? `Simpan (${dirtyMonths.length} Bulan)` : 'Simpan'}
                 </button>
               </div>
             </div>

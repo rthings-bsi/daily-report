@@ -103,6 +103,7 @@ interface KpiSlowMovingPanelProps {
   allowedGudangs?: number[] | null;
   ownerFilter?: string;
   currentUsername?: string;
+  defaultUnfifoOnly?: boolean;
   onOwnerResetToSelf?: () => void;
   onAssessmentSynced: (assessmentId: string) => void;
 }
@@ -114,6 +115,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
   allowedGudangs = null,
   ownerFilter,
   currentUsername,
+  defaultUnfifoOnly = false,
   onOwnerResetToSelf,
   onAssessmentSynced,
 }) => {
@@ -135,6 +137,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
     }
   }, [gudangScope.lockedSingleGudang, gudangId]);
   const [unit, setUnit] = useState<'ton' | 'kg'>('ton');
+  const [unfifoOnly, setUnfifoOnly] = useState<boolean>(defaultUnfifoOnly);
   const [detailMonth, setDetailMonth] = useState<number>(0); // 0 = latest active month
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -186,6 +189,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
         limit: '50',
       });
       if (detailMonth >= 1 && detailMonth <= 12) qs.set('month', String(detailMonth));
+      if (unfifoOnly) qs.set('unfifoOnly', '1');
       if (search.trim()) qs.set('search', search.trim());
       if (ownerFilter) qs.set('owner', ownerFilter);
 
@@ -223,7 +227,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [year, activeGudangId, page, detailMonth, search, ownerFilter, scopedAssessments]);
+  }, [year, activeGudangId, page, detailMonth, unfifoOnly, search, ownerFilter, scopedAssessments]);
 
   useEffect(() => {
     void loadData();
@@ -330,6 +334,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
           linkedAssessmentId: linkedAssessmentId || null,
           syncToAssessment,
           owner: ownerFilter,
+          unfifoOnly,
         }),
       });
       const out = await parseApiJson<{
@@ -341,7 +346,9 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
       setToast(
         syncToAssessment && out.syncedAssessment
           ? `Tersimpan & disinkronkan ke KPI ${out.syncedAssessment.employeeName} (Skor Baru: ${out.syncedAssessment.avgScore} / ${out.syncedAssessment.finalGrade}).`
-          : 'Baseline & rencana Pemanfaatan SM berhasil disimpan.'
+          : unfifoOnly
+            ? 'Baseline & rencana UNFIFO Rate berhasil disimpan.'
+            : 'Baseline & rencana Pemanfaatan SM berhasil disimpan.'
       );
       setTimeout(() => setToast(null), 4500);
       await loadData();
@@ -378,7 +385,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
   const totalPages = data ? Math.max(1, Math.ceil(data.totalRecords / data.limit)) : 1;
 
   return (
-    <div className="space-y-5">
+    <div className="kpi-panel space-y-4">
       {toast && (
         <div className="p-3.5 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2">
           <Check size={15} /> {toast}
@@ -386,13 +393,14 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
       )}
 
       {/* Top Controls Bar */}
-      <div className="neu-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="kpi-toolbar flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Tahun
             </span>
             <select
+              aria-label="Tahun"
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
@@ -414,6 +422,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
               Gudang
             </span>
             <select
+              aria-label="Gudang"
               value={activeGudangId}
               disabled={gudangScope.lockedSingleGudang !== null}
               onChange={(e) => {
@@ -443,6 +452,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
           <div className="neu-inset-sm p-1 rounded-xl flex items-center text-[11px] font-bold">
             <button
               type="button"
+              aria-pressed={unit === 'ton'}
               onClick={() => setUnit('ton')}
               className={cn(
                 'px-2.5 py-1 rounded-lg cursor-pointer',
@@ -455,6 +465,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
             </button>
             <button
               type="button"
+              aria-pressed={unit === 'kg'}
               onClick={() => setUnit('kg')}
               className={cn(
                 'px-2.5 py-1 rounded-lg cursor-pointer',
@@ -466,6 +477,45 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
               Kg
             </button>
           </div>
+
+          <div
+            className="neu-inset-sm p-1 rounded-xl flex items-center text-[11px] font-bold"
+            title="Filter semua baris Slow Moving atau khusus baris bertanda UNFIFO"
+          >
+            <button
+              type="button"
+              aria-pressed={!unfifoOnly}
+              onClick={() => {
+                setUnfifoOnly(false);
+                setPage(1);
+              }}
+              className={cn(
+                'px-2.5 py-1 rounded-lg cursor-pointer',
+                !unfifoOnly
+                  ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                  : 'text-[var(--neu-text-muted)]'
+              )}
+            >
+              Semua SM
+            </button>
+            <button
+              type="button"
+              aria-pressed={unfifoOnly}
+              onClick={() => {
+                setUnfifoOnly(true);
+                setPage(1);
+              }}
+              className={cn(
+                'px-2.5 py-1 rounded-lg cursor-pointer',
+                unfifoOnly
+                  ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
+                  : 'text-[var(--neu-text-muted)]'
+              )}
+            >
+              UNFIFO
+            </button>
+          </div>
+
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -502,10 +552,10 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
       ) : (
         <>
           {/* 4 Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+          <div className="kpi-summary">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total SM Akhir ({latestActiveMonth?.label ?? '—'})
                 </div>
                 <div className="text-xl font-extrabold font-mono text-[var(--neu-text)] mt-1">
@@ -515,14 +565,14 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                   {latestActiveMonth ? `${latestActiveMonth.batchCount.toLocaleString('id-ID')} batch unik (SLOW)` : 'Belum ada upload'}
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <Package size={20} />
               </div>
             </div>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Pengeluaran SM ({latestActiveMonth?.shortLabel ?? '—'})
                 </div>
                 <div
@@ -543,7 +593,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                   Batch berkurang / habis saja (SM masuk diabaikan)
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 {latestActiveMonth?.pengeluaranKg !== null && (latestActiveMonth?.pengeluaranKg ?? 0) < 0 ? (
                   <ArrowUpRight size={20} className="text-[var(--neu-red)]" />
                 ) : (
@@ -552,9 +602,9 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
               </div>
             </div>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total Pengeluaran SM (YTD)
                 </div>
                 <div
@@ -571,15 +621,15 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                   Akumulasi pengeluaran Jan–{summary?.endMonthLabel ?? 'Des'}
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <Calculator size={20} />
               </div>
             </div>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Rata2 KPI Pemanfaatan SM
+                <div className="kpi-label">
+                  Rata-rata KPI Pemanfaatan SM
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-xl font-extrabold font-mono text-[var(--neu-text)]">
@@ -597,7 +647,7 @@ export const KpiSlowMovingPanel: React.FC<KpiSlowMovingPanelProps> = ({
                   {summary?.monthsEvaluated ?? 0} bulan terhitung ke KPI
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-amber)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <RefreshCw size={18} />
               </div>
             </div>

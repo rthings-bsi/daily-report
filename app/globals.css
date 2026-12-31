@@ -466,7 +466,7 @@ html[data-ui="flux"][data-theme="light"] {
 
   --neu-text: #111b17;
   --neu-text-secondary: #3e4e47;
-  --neu-text-muted: #67766f;
+  --neu-text-muted: #5b6962;
 
   --neu-accent: #18443c;
   --neu-accent-hover: #11332d;
@@ -761,4 +761,194 @@ html[data-ui="flux"] [data-flux-band="strip"] {
   border: 1px solid var(--neu-border) !important;
   border-radius: 1.25rem;
   box-shadow: var(--neu-shadow-raised);
+}
+
+/* KPI supporting data */
+.kpi-panel {
+  container-type: inline-size;
+  color: var(--neu-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-requests,
+.kpi-summary,
+main .kpi-panel > .neu-card,
+.kpi-panel > .grid > .neu-card {
+  min-width: 0;
+  border: 1px solid var(--neu-border-subtle);
+  border-radius: 1rem;
+  background: var(--neu-surface);
+  box-shadow: var(--neu-shadow-xs);
+}
+
+.kpi-toolbar {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--neu-divider);
+}
+
+.kpi-toolbar :is(div, select, button, a),
+.kpi-panel .neu-input {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kpi-toolbar .uppercase {
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+main .kpi-panel .neu-input,
+main .kpi-panel :is(.neu-btn, .neu-btn-primary) {
+  border-radius: 0.625rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.kpi-panel .neu-input:not(:focus) {
+  border: 1px solid var(--neu-divider);
+  background: var(--neu-surface);
+}
+
+.kpi-panel :is(button, a, select, input, textarea):focus-visible {
+  outline: 2px solid var(--neu-accent);
+  outline-offset: 2px;
+}
+
+.kpi-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  gap: 1px;
+  background: var(--neu-divider);
+}
+
+.kpi-summary > * {
+  position: relative;
+  padding: clamp(0.875rem, 2cqi, 1.375rem);
+  background: var(--neu-surface);
+  overflow-wrap: anywhere;
+  align-content: start;
+}
+
+.kpi-summary > button:hover {
+  background: var(--neu-row-hover);
+}
+
+.kpi-summary > button[aria-pressed="true"] {
+  background: var(--neu-accent-soft);
+  box-shadow: inset 0 -2px var(--neu-accent);
+}
+
+.kpi-summary > button:focus-visible {
+  outline-offset: -3px;
+}
+
+.kpi-summary .kpi-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-bottom: 0.5rem;
+  color: var(--neu-text-secondary);
+}
+
+.kpi-summary > * > [aria-hidden="true"] {
+  position: absolute;
+  top: 1.25rem;
+  right: 1.25rem;
+}
+
+.kpi-summary .items-baseline {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.kpi-summary :is(.text-xl, .text-2xl) {
+  font: 700 clamp(1.125rem, 2.2cqi, 1.625rem)/1.3 var(--font-sans);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-panel h3 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.kpi-panel .overflow-x-auto:not(.neu-card) {
+  border-radius: 0.625rem;
+}
+
+.kpi-panel th {
+  padding-block: 0.75rem;
+  background: var(--neu-row-hover);
+  color: var(--neu-text-secondary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.kpi-panel tbody td {
+  padding-block: 0.625rem;
+}
+
+@container (min-width: 56rem) {
+  .kpi-summary {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 68rem) {
+  .kpi-label {
+    padding-right: 1.75rem;
+  }
+}
+
+@container (max-width: 68rem) {
+  .kpi-summary > * > [aria-hidden="true"] {
+    display: none;
+  }
+}
+
+@container (max-width: 36rem) {
+  .kpi-toolbar :is(select, button, a) {
+    min-height: 2.75rem;
+    height: auto;
+  }
+
+  .kpi-toolbar > div {
+    gap: 0.5rem;
+    width: 100%;
+  }
+
+  .kpi-toolbar > div > div:has(select) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+    flex: 1 1 auto;
+  }
+
+  .kpi-toolbar > div:has(a) > * {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding-inline: 0.625rem;
+  }
+
+  .kpi-toolbar > div:has(a) > button:first-child {
+    flex-basis: 100%;
+  }
+
+  .kpi-toolbar > div > select {
+    flex-grow: 1;
+  }
+
+  .kpi-summary .kpi-label {
+    min-height: 2.8em;
+  }
+
+  .kpi-panel .neu-card {
+    padding-inline: 0.875rem;
+  }
 }

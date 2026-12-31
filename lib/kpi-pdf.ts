@@ -758,19 +758,13 @@ function drawFooterSection(
 }
 
 /**
- * Generates an A4 Landscape vector jsPDF document matching PT SPINDO Tbk form SKF/MR/WHT/X/02.
+ * Renders a single SPINDO KPI form (SKF/MR/WHT/X/02) onto the current page of a jsPDF doc.
  */
-export function generateKpiSpindoPdfDoc(
+function renderKpiSpindoPage(
+  doc: jsPDF,
   assessment: KpiPdfAssessmentInput,
-  options?: GenerateKpiPdfOptions
-): jsPDF {
-  const doc = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format: 'a4',
-    compress: true,
-  });
-
+  logoDataUrl?: string | null
+): void {
   const gradeScale =
     assessment.gradeScale && assessment.gradeScale.length > 0
       ? assessment.gradeScale
@@ -787,7 +781,7 @@ export function generateKpiSpindoPdfDoc(
   const { bannerBottomY, tableStartY } = drawTopHeaderAndIdentity(
     doc,
     assessment,
-    options?.logoDataUrl
+    logoDataUrl
   );
   const tableBodyStartY = drawTableHeader(doc, tableStartY, assessment.jabatan, bannerBottomY);
 
@@ -1087,6 +1081,49 @@ export function generateKpiSpindoPdfDoc(
 
   drawCellRect(doc, MARGIN_X, ry, USABLE_W, totalH, { borderWidth: 0.25 });
   drawFooterSection(doc, gradeScale, summary.finalGrade, hasOverall, assessment.signOff, ry + totalH);
+}
+
+/**
+ * Generates an A4 Landscape vector jsPDF document matching PT SPINDO Tbk form SKF/MR/WHT/X/02.
+ */
+export function generateKpiSpindoPdfDoc(
+  assessment: KpiPdfAssessmentInput,
+  options?: GenerateKpiPdfOptions
+): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  renderKpiSpindoPage(doc, assessment, options?.logoDataUrl);
+
+  if (options?.autoPrint) {
+    doc.autoPrint({ variant: 'non-conform' });
+  }
+
+  return doc;
+}
+
+/**
+ * Generates a combined multi-page A4 Landscape vector jsPDF document (1 page per scorecard).
+ */
+export function generateBulkKpiSpindoPdfDoc(
+  assessments: KpiPdfAssessmentInput[],
+  options?: GenerateKpiPdfOptions
+): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  assessments.forEach((assessment, idx) => {
+    if (idx > 0) doc.addPage();
+    renderKpiSpindoPage(doc, assessment, options?.logoDataUrl);
+  });
 
   if (options?.autoPrint) {
     doc.autoPrint({ variant: 'non-conform' });
@@ -1146,6 +1183,44 @@ export async function downloadKpiSpindoPdf(assessment: KpiPdfAssessmentInput): P
   const logoDataUrl = await fetchSpindoLogoDataUrl();
   const doc = generateKpiSpindoPdfDoc(assessment, { logoDataUrl });
   doc.save(buildKpiPdfFileName(assessment));
+}
+
+export function buildBulkKpiPdfFileName(assessments: Pick<KpiPdfAssessmentInput, 'periode'>[]): string {
+  const periods = Array.from(new Set(assessments.map((a) => a.periode)));
+  const periodLabel = periods.length === 1 ? String(periods[0]) : 'All';
+  return `KPI_Semua_Scorecard_${assessments.length}_${periodLabel}.pdf`;
+}
+
+/** Creates an in-memory Blob URL for a combined multi-page PDF of multiple scorecards. */
+export async function createBulkKpiSpindoPdfPreview(
+  assessments: KpiPdfAssessmentInput[]
+): Promise<KpiPdfPreviewResult> {
+  if (assessments.length === 0) {
+    throw new Error('Tidak ada scorecard KPI untuk di-export.');
+  }
+  const logoDataUrl = await fetchSpindoLogoDataUrl();
+  const doc = generateBulkKpiSpindoPdfDoc(assessments, { logoDataUrl });
+  const blob = doc.output('blob');
+  return {
+    blobUrl: URL.createObjectURL(blob),
+    fileName: buildBulkKpiPdfFileName(assessments),
+  };
+}
+
+/** Opens the combined multi-page KPI PDF with native print dialog (falls back to download if popup is blocked). */
+export async function printBulkKpiSpindoPdf(assessments: KpiPdfAssessmentInput[]): Promise<void> {
+  if (assessments.length === 0) return;
+  const logoDataUrl = await fetchSpindoLogoDataUrl();
+  const doc = generateBulkKpiSpindoPdfDoc(assessments, { logoDataUrl, autoPrint: true });
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+  const win = window.open(blobUrl, '_blank');
+  if (!win) {
+    URL.revokeObjectURL(blobUrl);
+    doc.save(buildBulkKpiPdfFileName(assessments));
+    return;
+  }
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 }
 
 /** Opens the A4 Landscape KPI PDF with native print dialog (falls back to download if popup is blocked). */

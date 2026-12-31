@@ -8,6 +8,7 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Award,
+  Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
@@ -15,9 +16,11 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Filter,
   History,
   LayoutGrid,
   Loader2,
+  MessageSquareWarning,
   Package,
   Plus,
   Printer,
@@ -31,6 +34,7 @@ import {
   TrendingDown,
   TrendingUp,
   Trophy,
+  Truck,
   Upload,
 } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
@@ -46,6 +50,12 @@ import {
   type KpiTemplateDTO,
   type KpiUploadLogDTO,
 } from '@/components/kpi/kpi-ui-helpers';
+import {
+  isValidComplaintModule,
+  KPI_COMPLAINT_MODULES,
+  type KpiComplaintCounts,
+  type KpiComplaintModuleId,
+} from '@/lib/kpi-complaints';
 
 const PanelLoadingFallback = () => (
   <div className="neu-card p-10 flex items-center justify-center gap-2.5 text-xs font-semibold text-[var(--neu-text-muted)]">
@@ -74,6 +84,10 @@ const KpiTransactionAccuracyPanel = nextDynamic(
   () => import('@/components/kpi/KpiTransactionAccuracyPanel').then((m) => m.KpiTransactionAccuracyPanel),
   { ssr: false, loading: PanelLoadingFallback }
 );
+const KpiOnTimeDeliveryPanel = nextDynamic(
+  () => import('@/components/kpi/KpiOnTimeDeliveryPanel').then((m) => m.KpiOnTimeDeliveryPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
 const KpiPickStagePanel = nextDynamic(
   () => import('@/components/kpi/KpiPickStagePanel').then((m) => m.KpiPickStagePanel),
   { ssr: false, loading: PanelLoadingFallback }
@@ -100,6 +114,14 @@ const KpiImportModal = nextDynamic(
 );
 const KpiPdfPreviewModal = nextDynamic(
   () => import('@/components/kpi/KpiPdfPreviewModal').then((m) => m.KpiPdfPreviewModal),
+  { ssr: false }
+);
+const KpiComplaintsPanel = nextDynamic(
+  () => import('@/components/kpi/KpiComplaintsPanel').then((m) => m.KpiComplaintsPanel),
+  { ssr: false, loading: PanelLoadingFallback }
+);
+const KpiComplaintModal = nextDynamic(
+  () => import('@/components/kpi/KpiComplaintModal').then((m) => m.KpiComplaintModal),
   { ssr: false }
 );
 
@@ -177,18 +199,25 @@ function writeKpiSwrCache(userId: string, owner: string, data: KpiApiPayload): v
 
 export const dynamic = 'force-dynamic';
 
-type KpiTab =
-  | 'scorecard'
-  | 'change_batch'
-  | 'slow_moving'
-  | 'setl'
-  | 'downtime_supply'
-  | 'pick_stage'
-  | 'material_quality'
-  | 'transaction_accuracy'
-  | 'ranking'
-  | 'templates'
-  | 'logs';
+const moduleIcons = {
+  change_batch: ArrowLeftRight,
+  slow_moving: Package,
+  unfifo_rate: Filter,
+  setl: Clock,
+  downtime_supply: Timer,
+  pick_stage: ClipboardCheck,
+  material_quality: ShieldCheck,
+  transaction_accuracy: ShieldAlert,
+  on_time_delivery: Truck,
+  complaints: MessageSquareWarning,
+};
+
+const dataTabs = [
+  ...KPI_COMPLAINT_MODULES,
+  { id: 'complaints', label: 'Pengajuan Perubahan' },
+] as const;
+
+type KpiTab = (typeof dataTabs)[number]['id'] | 'scorecard' | 'ranking' | 'templates' | 'logs';
 
 function KpiPageContent() {
   const { data: session, status } = useSession();
@@ -232,15 +261,26 @@ function KpiPageContent() {
   const [showTemplatesInMenu, setShowTemplatesInMenu] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [dataMenuOpen, setDataMenuOpen] = useState(false);
+  const dataTrigger = useRef<HTMLButtonElement>(null);
+  const dataTab = dataTabs.find((tab) => tab.id === activeTab);
+  const DataIcon = dataTab ? moduleIcons[dataTab.id] : Package;
   const [employeeMenuOpen, setEmployeeMenuOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
   const [pullingModules, setPullingModules] = useState(false);
   const [pullToast, setPullToast] = useState<string | null>(null);
+  const [pendingComplaintsCount, setPendingComplaintsCount] = useState(0);
+  const [complaintModalOpen, setComplaintModalOpen] = useState(false);
+  const [complaintModalModule, setComplaintModalModule] = useState<KpiComplaintModuleId>('change_batch');
+  const [complaintsRefreshToken, setComplaintsRefreshToken] = useState(0);
+  const [complaintToast, setComplaintToast] = useState<string | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [pdfPreview, setPdfPreview] = useState<{
     url: string;
     fileName: string;
-    assessment: KpiAssessmentDTO;
+    employeeName: string;
+    periode: number | string;
+    assessment?: KpiAssessmentDTO;
+    bulkAssessments?: KpiAssessmentDTO[];
   } | null>(null);
 
   useEffect(() => {
@@ -250,14 +290,81 @@ function KpiPageContent() {
     };
   }, [pdfPreview?.url]);
 
+  const loadComplaintSummary = useCallback(async () => {
+    if (!hasAccess) return;
+    try {
+      const res = await fetch('/api/kpi/complaints?summary=1', { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = (await res.json()) as { counts?: KpiComplaintCounts };
+      if (json.counts && typeof json.counts.pending === 'number') {
+        setPendingComplaintsCount(json.counts.pending);
+      }
+    } catch {
+      /* non-fatal badge fetch */
+    }
+  }, [hasAccess]);
+
+  useEffect(() => {
+    void loadComplaintSummary();
+  }, [loadComplaintSummary]);
+
+  const openComplaintModal = (moduleId?: KpiComplaintModuleId) => {
+    setComplaintModalModule(
+      moduleId ?? (isValidComplaintModule(activeTab) ? activeTab : 'change_batch')
+    );
+    setComplaintModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (!exportMenuOpen && !addMenuOpen && !dataMenuOpen && !employeeMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (dataMenuOpen) dataTrigger.current?.focus();
+      setExportMenuOpen(false);
+      setShowTemplatesInMenu(false);
+      setAddMenuOpen(false);
+      setDataMenuOpen(false);
+      setEmployeeMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [exportMenuOpen, addMenuOpen, dataMenuOpen, employeeMenuOpen]);
+
   const handleOpenPdfPreview = async (assessment: KpiAssessmentDTO) => {
     try {
       setExportingPdf(true);
       const { createKpiSpindoPdfPreview } = await import('@/lib/kpi-pdf');
       const preview = await createKpiSpindoPdfPreview(assessment);
-      setPdfPreview({ url: preview.blobUrl, fileName: preview.fileName, assessment });
+      setPdfPreview({
+        url: preview.blobUrl,
+        fileName: preview.fileName,
+        employeeName: assessment.employeeName,
+        periode: assessment.periode,
+        assessment,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat preview PDF KPI');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleOpenBulkPdfPreview = async (list: KpiAssessmentDTO[]) => {
+    if (list.length === 0) return;
+    try {
+      setExportingPdf(true);
+      const { createBulkKpiSpindoPdfPreview } = await import('@/lib/kpi-pdf');
+      const preview = await createBulkKpiSpindoPdfPreview(list);
+      const periods = Array.from(new Set(list.map((a) => a.periode)));
+      setPdfPreview({
+        url: preview.blobUrl,
+        fileName: preview.fileName,
+        employeeName: `Semua Scorecard (${list.length} Karyawan)`,
+        periode: periods.length === 1 ? periods[0] : 'Multi-Periode',
+        bulkAssessments: list,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat preview PDF gabungan');
     } finally {
       setExportingPdf(false);
     }
@@ -274,6 +381,19 @@ function KpiPageContent() {
       await printKpiSpindoPdf(assessment);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mencetak PDF KPI');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrintBulkPdf = async (list: KpiAssessmentDTO[]) => {
+    if (list.length === 0) return;
+    try {
+      setExportingPdf(true);
+      const { printBulkKpiSpindoPdf } = await import('@/lib/kpi-pdf');
+      await printBulkKpiSpindoPdf(list);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Gagal mencetak PDF gabungan');
     } finally {
       setExportingPdf(false);
     }
@@ -617,13 +737,15 @@ function KpiPageContent() {
       <PageHeader
         icon={Award}
         title="Penilaian KPI Otomatis"
-        subtitle="PT SPINDO Tbk — Form SKF/MR/WHT/X/02"
+        subtitle="PT SPINDO Tbk · Form SKF/MR/WHT/X/02"
         className="print:hidden"
       >
         {/* Compact Export & Template Dropdown */}
         <div className="relative">
           <button
             type="button"
+            aria-haspopup="menu"
+            aria-expanded={exportMenuOpen}
             onClick={() => {
               setExportMenuOpen((v) => {
                 const next = !v;
@@ -633,7 +755,7 @@ function KpiPageContent() {
               setAddMenuOpen(false);
               setDataMenuOpen(false);
             }}
-            className="h-9 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-1.5 cursor-pointer"
+            className="h-11 sm:h-9 min-w-[44px] sm:min-w-0 justify-center px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-1.5 cursor-pointer"
             title={selectedAssessment ? 'Export laporan & download template Excel' : 'Download template Excel KPI'}
           >
             {exportingPdf ? (
@@ -708,6 +830,62 @@ function KpiPageContent() {
                       <div>
                         <div className="text-xs font-extrabold text-[var(--neu-text)]">Cetak</div>
                         <div className="text-[10px] text-[var(--neu-text-muted)]">PDF A4 Landscape</div>
+                      </div>
+                    </button>
+                    <div className="border-t border-[var(--neu-border)] my-1" />
+                  </>
+                )}
+
+                {filteredAssessments.length > 0 && (
+                  <>
+                    <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                      Export Semua ({filteredAssessments.length})
+                    </div>
+                    <a
+                      href={(() => {
+                        const qs = new URLSearchParams({ type: 'export_all' });
+                        if (filteredAssessments.length <= 80) {
+                          qs.set('ids', filteredAssessments.map((a) => a.id).join(','));
+                        } else if (panelOwner) {
+                          qs.set('owner', panelOwner);
+                        }
+                        return `/api/kpi/template-download?${qs.toString()}`;
+                      })()}
+                      download={`KPI_Semua_Scorecard_${filteredAssessments.length}.xlsx`}
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setShowTemplatesInMenu(false);
+                      }}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors"
+                    >
+                      <FileSpreadsheet size={14} className="text-[var(--neu-green)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-extrabold text-[var(--neu-text)]">
+                          Export Semua Excel
+                        </div>
+                        <div className="text-[10px] text-[var(--neu-text-muted)]">
+                          1 workbook ({filteredAssessments.length} sheet + rekap)
+                        </div>
+                      </div>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportMenuOpen(false);
+                        setShowTemplatesInMenu(false);
+                        void handleOpenBulkPdfPreview(filteredAssessments);
+                      }}
+                      disabled={exportingPdf}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--neu-row-hover)] transition-colors text-left cursor-pointer disabled:opacity-60"
+                    >
+                      <FileText size={14} className="text-[var(--neu-accent)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-extrabold text-[var(--neu-text)]">
+                          Export Semua PDF
+                        </div>
+                        <div className="text-[10px] text-[var(--neu-text-muted)]">
+                          1 PDF gabungan ({filteredAssessments.length} halaman)
+                        </div>
                       </div>
                     </button>
                     <div className="border-t border-[var(--neu-border)] my-1" />
@@ -823,13 +1001,15 @@ function KpiPageContent() {
           <div className="relative">
             <button
               type="button"
+              aria-haspopup="menu"
+              aria-expanded={addMenuOpen}
               onClick={() => {
                 setAddMenuOpen((v) => !v);
                 setExportMenuOpen(false);
                 setShowTemplatesInMenu(false);
                 setDataMenuOpen(false);
               }}
-              className="h-9 px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
+              className="h-11 sm:h-9 min-w-[44px] sm:min-w-0 justify-center px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
             >
               <Plus size={14} />
               <span className="hidden sm:inline">Input KPI</span>
@@ -882,7 +1062,7 @@ function KpiPageContent() {
           <button
             type="button"
             onClick={() => setCreateModalOpen(true)}
-            className="h-9 px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
+            className="h-11 sm:h-9 min-w-[44px] sm:min-w-0 justify-center px-3.5 rounded-xl text-xs font-bold neu-btn-primary flex items-center gap-1.5 cursor-pointer"
           >
             <Plus size={14} />
             <span className="hidden sm:inline">Buat Scorecard</span>
@@ -893,7 +1073,7 @@ function KpiPageContent() {
       <div className="max-w-[1700px] mx-auto px-3 sm:px-5 lg:px-6 py-5 sm:py-6 space-y-5">
         {/* Top Tab Navigation (Minimalist Single-Row) */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden">
-          <div className="neu-inset-sm p-1 rounded-2xl inline-flex flex-wrap items-center gap-1 max-w-full">
+          <div className="relative neu-inset-sm p-1 rounded-2xl inline-flex flex-wrap items-center gap-1 max-w-full">
             <button
               type="button"
               onClick={() => {
@@ -901,7 +1081,7 @@ function KpiPageContent() {
                 setDataMenuOpen(false);
               }}
               className={cn(
-                'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
+                'min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
                 activeTab === 'scorecard'
                   ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                   : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
@@ -911,86 +1091,86 @@ function KpiPageContent() {
               Scorecard
             </button>
 
-            {/* Grouped Dropdown for 5 Supporting Data Tabs */}
-            <div className="relative">
+            <div
+              className="sm:relative"
+              onBlur={(event) => {
+                if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) {
+                  setDataMenuOpen(false);
+                }
+              }}
+            >
               <button
+                ref={dataTrigger}
                 type="button"
+                aria-expanded={dataMenuOpen}
+                aria-controls={dataMenuOpen ? 'kpi-data-options' : undefined}
                 onClick={() => setDataMenuOpen((prev) => !prev)}
                 className={cn(
-                  'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
-                  activeTab === 'change_batch' ||
-                    activeTab === 'slow_moving' ||
-                    activeTab === 'setl' ||
-                    activeTab === 'downtime_supply' ||
-                    activeTab === 'pick_stage' ||
-                    activeTab === 'material_quality' ||
-                    activeTab === 'transaction_accuracy'
+                  'min-h-11 sm:min-h-0 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors',
+                  dataTab || dataMenuOpen
                     ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                     : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
                 )}
               >
-                <Package size={14} />
-                <span>
-                  {activeTab === 'change_batch'
-                    ? 'Data: Change Batch'
-                    : activeTab === 'slow_moving'
-                      ? 'Data: Slow Moving'
-                      : activeTab === 'setl'
-                        ? 'Data: SETL'
-                        : activeTab === 'downtime_supply'
-                          ? 'Data: Downtime'
-                          : activeTab === 'pick_stage'
-                            ? 'Data: Pick & Stage'
-                            : activeTab === 'material_quality'
-                              ? 'Data: Material Quality'
-                              : activeTab === 'transaction_accuracy'
-                                ? 'Data: Tx Accuracy'
-                                : 'Data Pendukung'}
-                </span>
+                <Package size={14} aria-hidden="true" />
+                Data Pendukung
+                {pendingComplaintsCount > 0 && activeTab !== 'complaints' && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-[var(--neu-amber-soft)] text-[var(--neu-amber)]">
+                    {pendingComplaintsCount}
+                  </span>
+                )}
                 <ChevronDown
                   size={13}
-                  className={cn('transition-transform', dataMenuOpen && 'rotate-180')}
+                  aria-hidden="true"
+                  className={cn('motion-safe:transition-transform', dataMenuOpen && 'rotate-180')}
                 />
               </button>
 
               {dataMenuOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setDataMenuOpen(false)}
-                  />
-                  <div className="absolute left-0 mt-2 w-56 neu-float p-1.5 z-40 space-y-0.5">
-                    {(
-                      [
-                        { id: 'change_batch', label: 'Change Batch', icon: ArrowLeftRight },
-                        { id: 'slow_moving', label: 'Slow Moving (SM)', icon: Package },
-                        { id: 'setl', label: 'SETL Timeliness', icon: Clock },
-                        { id: 'downtime_supply', label: 'Downtime Supply', icon: Timer },
-                        { id: 'pick_stage', label: 'Pick & Stage', icon: ClipboardCheck },
-                        { id: 'material_quality', label: 'Material Quality (NCR)', icon: ShieldCheck },
-                        { id: 'transaction_accuracy', label: 'Transaction Accuracy', icon: ShieldAlert },
-                      ] as const
-                    ).map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveTab(item.id);
-                          setDataMenuOpen(false);
-                        }}
-                        className={cn(
-                          'w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer',
-                          activeTab === item.id
-                            ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)]'
-                            : 'hover:bg-[var(--neu-row-hover)] text-[var(--neu-text)]'
-                        )}
-                      >
-                        <item.icon size={14} className="shrink-0" />
-                        <span className="text-xs font-bold leading-tight truncate">{item.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </>
+                <div
+                  className="fixed inset-0 z-[100] bg-black/20 sm:bg-transparent"
+                  onClick={() => setDataMenuOpen(false)}
+                />
+              )}
+              {dataMenuOpen && (
+                <div
+                  id="kpi-data-options"
+                  className="fixed z-[101] inset-x-3 top-1/2 -translate-y-1/2 mx-auto max-w-sm max-h-[85dvh] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:translate-y-0 sm:mt-2 sm:w-68 sm:max-h-[65dvh] rounded-2xl border border-[var(--neu-border)] bg-[var(--neu-surface)] p-1.5 shadow-[var(--neu-shadow-float)]"
+                >
+                  {dataTabs.map(({ id, label }) => {
+                    const Icon = moduleIcons[id];
+                    const selected = activeTab === id;
+                    return (
+                      <React.Fragment key={id}>
+                        {id === 'complaints' && <hr className="mx-3 my-1 border-[var(--neu-divider)]" />}
+                        <button
+                          type="button"
+                          aria-current={selected ? 'page' : undefined}
+                          onClick={() => {
+                            setActiveTab(id);
+                            setDataMenuOpen(false);
+                            dataTrigger.current?.focus();
+                          }}
+                          className={cn(
+                            'flex w-full min-h-11 sm:min-h-9 items-center gap-3 rounded-lg px-3 py-2 text-left text-[13px] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--neu-accent)]',
+                            selected
+                              ? 'bg-[var(--neu-accent-soft)] text-[var(--neu-accent)] font-bold'
+                              : 'text-[var(--neu-text)] font-medium hover:bg-[var(--neu-row-hover)]'
+                          )}
+                        >
+                          <Icon size={16} strokeWidth={1.7} aria-hidden="true" className={selected ? '' : 'text-[var(--neu-text-muted)]'} />
+                          <span className="flex-1">{label}</span>
+                          {id === 'complaints' && pendingComplaintsCount > 0 && (
+                            <span className="rounded-md px-1.5 py-0.5 text-xs font-semibold bg-[var(--neu-amber-soft)] text-[var(--neu-amber)]">
+                              {pendingComplaintsCount}
+                            </span>
+                          )}
+                          {selected && <Check size={15} aria-hidden="true" />}
+                        </button>
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
@@ -1009,7 +1189,7 @@ function KpiPageContent() {
                   setDataMenuOpen(false);
                 }}
                 className={cn(
-                  'px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
+                  'min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-all',
                   activeTab === tab.id
                     ? 'bg-[var(--neu-surface)] text-[var(--neu-accent)] shadow-[var(--neu-shadow-xs)]'
                     : 'text-[var(--neu-text-muted)] hover:text-[var(--neu-text)]'
@@ -1033,7 +1213,7 @@ function KpiPageContent() {
                       : panelOwner || currentUsername
                   }
                   onChange={(e) => handleSelectOwner(e.target.value)}
-                  className="neu-input h-9 px-3 rounded-xl text-xs font-bold shrink-0"
+                  className="neu-input h-11 sm:h-9 px-3 rounded-xl text-xs font-bold shrink-0"
                   aria-label="Filter user KPI"
                   title="Filter data KPI per user"
                 >
@@ -1055,14 +1235,16 @@ function KpiPageContent() {
                   <div className="relative">
                     <Search
                       size={13}
+                      aria-hidden="true"
                       className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--neu-text-muted)]"
                     />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
+                      aria-label="Cari nama atau nomor absen karyawan"
                       placeholder="Cari nama / absen..."
-                      className="neu-input h-9 pl-8 pr-3 rounded-xl text-xs font-semibold w-44"
+                      className="neu-input h-11 sm:h-9 pl-8 pr-3 rounded-xl text-xs font-semibold w-44"
                     />
                   </div>
 
@@ -1071,7 +1253,8 @@ function KpiPageContent() {
                     onChange={(e) =>
                       setSelectedPeriode(e.target.value === 'all' ? 'all' : Number(e.target.value))
                     }
-                    className="neu-input h-9 px-3 rounded-xl text-xs font-bold font-mono shrink-0"
+                    aria-label="Filter periode KPI"
+                    className="neu-input h-11 sm:h-9 px-3 rounded-xl text-xs font-bold font-mono shrink-0"
                   >
                     <option value="all">Semua Periode</option>
                     {availablePeriods.map((yr) => (
@@ -1299,7 +1482,7 @@ function KpiPageContent() {
                                   );
                                   setEmployeeMenuOpen(false);
                                 }}
-                                className="neu-input h-8 px-2.5 rounded-xl text-xs font-bold"
+                                className="neu-input h-11 sm:h-8 px-2.5 rounded-xl text-xs font-bold"
                                 aria-label="Filter gudang"
                               >
                                 <option value="all">Semua Gudang</option>
@@ -1316,6 +1499,10 @@ function KpiPageContent() {
                               <button
                                 type="button"
                                 disabled={filteredAssessments.length <= 1}
+                                aria-haspopup={filteredAssessments.length > 1 ? 'menu' : undefined}
+                                aria-expanded={
+                                  filteredAssessments.length > 1 ? employeeMenuOpen : undefined
+                                }
                                 onClick={() => {
                                   setEmployeeMenuOpen((v) => !v);
                                   setDataMenuOpen(false);
@@ -1323,7 +1510,7 @@ function KpiPageContent() {
                                   setAddMenuOpen(false);
                                 }}
                                 className={cn(
-                                  'h-8 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 transition-all',
+                                  'h-11 sm:h-8 px-3 rounded-xl text-xs font-bold neu-btn flex items-center gap-2 transition-all',
                                   filteredAssessments.length > 1
                                     ? 'cursor-pointer'
                                     : 'cursor-default'
@@ -1436,7 +1623,7 @@ function KpiPageContent() {
                                 disabled={pullingModules}
                                 onClick={() => handlePullModules(selectedAssessment.id)}
                                 title="Tarik data terbaru dari tab pendukung ke scorecard"
-                                className="h-8 px-3 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-1.5 cursor-pointer"
+                                className="h-11 sm:h-8 px-3 rounded-xl text-xs font-bold neu-btn text-[var(--neu-accent)] flex items-center gap-1.5 cursor-pointer"
                               >
                                 {pullingModules ? (
                                   <Loader2 size={13} className="animate-spin" />
@@ -1604,6 +1791,44 @@ function KpiPageContent() {
               </>
             )}
 
+            {complaintToast && (
+              <div className="p-3 rounded-xl bg-[var(--neu-green-soft)] border border-[var(--neu-green)]/25 text-[var(--neu-green)] text-xs font-semibold flex items-center gap-2 print:hidden">
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>{complaintToast}</span>
+              </div>
+            )}
+
+            {isValidComplaintModule(activeTab) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <h2 className="flex items-center gap-2 text-base sm:text-lg font-bold tracking-tight text-[var(--neu-text)]">
+                  <DataIcon size={19} className="text-[var(--neu-accent)]" aria-hidden="true" />
+                  {dataTab?.label}
+                  {activeTab === 'transaction_accuracy' && ' (MB51)'}
+                </h2>
+                <div className="flex flex-wrap items-center gap-3 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('complaints')}
+                    title={canEditTabs ? 'Tinjau Pengajuan' : 'Riwayat Pengajuan'}
+                    className="flex items-center justify-center gap-1.5 min-h-11 min-w-11 sm:min-h-8 text-xs font-semibold text-[var(--neu-text-secondary)] hover:text-[var(--neu-accent)] hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    <MessageSquareWarning size={16} aria-hidden="true" />
+                    <span className="max-sm:sr-only">{canEditTabs ? 'Tinjau Pengajuan' : 'Riwayat Pengajuan'}</span>
+                    {pendingComplaintsCount > 0 ? ` (${pendingComplaintsCount})` : ''}
+                  </button>
+                  {!canEditTabs && (
+                    <button
+                      type="button"
+                      onClick={() => openComplaintModal(activeTab)}
+                      className="h-10 sm:h-8 px-3 rounded-lg text-xs font-bold neu-btn-primary cursor-pointer"
+                    >
+                      Ajukan Perubahan
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* TAB: CHANGE BATCH ACCURACY RATE */}
             {activeTab === 'change_batch' && (
               <KpiChangeBatchPanel
@@ -1620,12 +1845,30 @@ function KpiPageContent() {
             {/* TAB 2: SLOW MOVING (PEMANFAATAN SM) */}
             {activeTab === 'slow_moving' && (
               <KpiSlowMovingPanel
+                key="slow_moving"
                 assessments={assessments}
                 canManage={canEditTabs}
                 canEditPlan={canEditTabs || canPullScorecard}
                 allowedGudangs={allowedGudangs}
                 ownerFilter={panelOwner}
                 currentUsername={currentUsername}
+                defaultUnfifoOnly={false}
+                onOwnerResetToSelf={handleResetOwnerToSelf}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 2B: UNFIFO RATE (SAME SM UPLOAD, FILTERED TO UNFIFO) */}
+            {activeTab === 'unfifo_rate' && (
+              <KpiSlowMovingPanel
+                key="unfifo_rate"
+                assessments={assessments}
+                canManage={canEditTabs}
+                canEditPlan={canEditTabs || canPullScorecard}
+                allowedGudangs={allowedGudangs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                defaultUnfifoOnly={true}
                 onOwnerResetToSelf={handleResetOwnerToSelf}
                 onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
               />
@@ -1696,6 +1939,29 @@ function KpiPageContent() {
                 currentUsername={currentUsername}
                 onOwnerResetToSelf={handleResetOwnerToSelf}
                 onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB 8: ON TIME DELIVERY */}
+            {activeTab === 'on_time_delivery' && (
+              <KpiOnTimeDeliveryPanel
+                assessments={assessments}
+                canManage={canEditTabs}
+                ownerFilter={panelOwner}
+                currentUsername={currentUsername}
+                onAssessmentSynced={(syncedId) => void loadKpiData(syncedId)}
+              />
+            )}
+
+            {/* TAB: PENGAJUAN PERUBAHAN DATA PENDUKUNG (COMPLAIN / APPROVAL) */}
+            {activeTab === 'complaints' && (
+              <KpiComplaintsPanel
+                canReview={canEditTabs}
+                isAdmin={isAdmin}
+                currentUsername={currentUsername}
+                refreshToken={complaintsRefreshToken}
+                onOpenNewComplaint={(moduleId) => openComplaintModal(moduleId)}
+                onCountsChanged={(c) => setPendingComplaintsCount(c.pending)}
               />
             )}
 
@@ -1850,7 +2116,9 @@ function KpiPageContent() {
                                               ? 'Material Quality (NCR)'
                                               : log.uploadFormat === 'raw_transaction_accuracy'
                                                 ? 'Transaction Accuracy'
-                                                : 'Data Mentah'}
+                                                : log.uploadFormat === 'raw_on_time_delivery'
+                                                  ? 'On Time Delivery'
+                                                  : 'Data Mentah'}
                               </span>
                             </td>
                             <td className="px-3 py-2.5 text-center font-mono font-bold">
@@ -1881,11 +2149,15 @@ function KpiPageContent() {
           open={Boolean(pdfPreview)}
           previewUrl={pdfPreview?.url ?? null}
           fileName={pdfPreview?.fileName ?? 'KPI.pdf'}
-          employeeName={pdfPreview?.assessment.employeeName ?? ''}
-          periode={pdfPreview?.assessment.periode ?? ''}
+          employeeName={pdfPreview?.employeeName ?? ''}
+          periode={pdfPreview?.periode ?? ''}
           onClose={closePdfPreview}
           onPrint={() => {
-            if (pdfPreview) void handlePrintPdf(pdfPreview.assessment);
+            if (pdfPreview?.bulkAssessments) {
+              void handlePrintBulkPdf(pdfPreview.bulkAssessments);
+            } else if (pdfPreview?.assessment) {
+              void handlePrintPdf(pdfPreview.assessment);
+            }
           }}
         />
       )}
@@ -1896,6 +2168,7 @@ function KpiPageContent() {
           onClose={() => setCreateModalOpen(false)}
           templates={templates}
           allowedGudangs={allowedGudangs}
+          existingAssessments={assessments}
           onCreated={(newId) => void reloadAfterSelfMutation(newId)}
         />
       )}
@@ -1906,6 +2179,23 @@ function KpiPageContent() {
           templates={templates}
           allowedGudangs={allowedGudangs}
           onImported={(firstId) => void reloadAfterSelfMutation(firstId)}
+        />
+      )}
+      {complaintModalOpen && (
+        <KpiComplaintModal
+          initialModule={complaintModalModule}
+          allowedGudangs={allowedGudangs}
+          targetOwner={panelOwner || null}
+          onClose={() => setComplaintModalOpen(false)}
+          onCreated={(createdCount) => {
+            setComplaintModalOpen(false);
+            setPendingComplaintsCount((n) => n + createdCount);
+            setComplaintsRefreshToken((t) => t + 1);
+            setComplaintToast(
+              `${createdCount} pengajuan perubahan berhasil dikirim dan menunggu persetujuan supervisor.`
+            );
+            setTimeout(() => setComplaintToast(null), 5000);
+          }}
         />
       )}
     </div>

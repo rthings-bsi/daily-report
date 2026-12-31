@@ -58,6 +58,57 @@ export interface StoredTxAccMonthRecord extends TxAccMonthPayload {
   owner: string;
   updatedAt: string;
   sourceFileName?: string | null;
+  pairedMatDocFiltered?: boolean;
+}
+
+/**
+ * Legacy-snapshot normalizer: strips failed rows whose `matDoc` appears > 1 time
+ * (paired/multi-item move documents) and adjusts daily failed counts accordingly.
+ */
+function normalizeLegacyPairedFailures(rec: StoredTxAccMonthRecord): StoredTxAccMonthRecord {
+  if (rec.pairedMatDocFiltered || rec.failedRows.length === 0) return rec;
+  const docCounts = new Map<string, number>();
+  for (const fr of rec.failedRows) {
+    const doc = fr.matDoc?.trim();
+    if (doc) docCounts.set(doc, (docCounts.get(doc) ?? 0) + 1);
+  }
+  let hasPaired = false;
+  for (const c of docCounts.values()) {
+    if (c > 1) {
+      hasPaired = true;
+      break;
+    }
+  }
+  if (!hasPaired) return rec;
+
+  const datesClone: Record<string, Record<string, TxAccDateBucket>> = {};
+  for (const [d, byG] of Object.entries(rec.dates)) {
+    datesClone[d] = {};
+    for (const [gKey, b] of Object.entries(byG)) {
+      datesClone[d][gKey] = { total: b.total, failed: b.failed };
+    }
+  }
+
+  const keptFailed: StoredTxAccMonthRecord['failedRows'] = [];
+  for (const fr of rec.failedRows) {
+    const doc = fr.matDoc?.trim();
+    if (doc && (docCounts.get(doc) ?? 0) > 1) {
+      const gKey = String(fr.gudangId ?? 0);
+      const bucket = datesClone[fr.postDate]?.[gKey];
+      if (bucket && bucket.failed > 0) {
+        bucket.failed = Math.max(0, bucket.failed - 1);
+      }
+      continue;
+    }
+    keptFailed.push(fr);
+  }
+
+  return {
+    ...rec,
+    dates: datesClone,
+    failedRows: keptFailed,
+    pairedMatDocFiltered: true,
+  };
 }
 
 export async function listTxAccRecordsByOwners(
@@ -77,16 +128,19 @@ export async function listTxAccRecordsByOwners(
     if (params.year !== undefined && meta.year !== params.year) continue;
     try {
       const parsed = JSON.parse(row.value) as Partial<StoredTxAccMonthRecord>;
-      result.push({
-        owner: meta.owner,
-        year: meta.year,
-        month: meta.month,
-        dates: parsed.dates && typeof parsed.dates === 'object' ? parsed.dates : {},
-        failedRows: Array.isArray(parsed.failedRows) ? parsed.failedRows : [],
-        failedRowsTruncated: Boolean(parsed.failedRowsTruncated),
-        updatedAt: parsed.updatedAt || row.updatedAt.toISOString(),
-        sourceFileName: parsed.sourceFileName ?? null,
-      });
+      result.push(
+        normalizeLegacyPairedFailures({
+          owner: meta.owner,
+          year: meta.year,
+          month: meta.month,
+          dates: parsed.dates && typeof parsed.dates === 'object' ? parsed.dates : {},
+          failedRows: Array.isArray(parsed.failedRows) ? parsed.failedRows : [],
+          failedRowsTruncated: Boolean(parsed.failedRowsTruncated),
+          updatedAt: parsed.updatedAt || row.updatedAt.toISOString(),
+          sourceFileName: parsed.sourceFileName ?? null,
+          pairedMatDocFiltered: Boolean(parsed.pairedMatDocFiltered),
+        })
+      );
     } catch {
       /* ignore corrupt snapshot */
     }
@@ -246,6 +300,7 @@ export async function saveTxAccMonthsTx(
         mergedFailed.length + incoming.failedRows.length > TX_ACC_MAX_FAILED_ROWS_PER_MONTH,
       updatedAt: nowIso,
       sourceFileName: params.sourceFileName,
+      pairedMatDocFiltered: true,
     };
 
     await tx.systemSetting.upsert({

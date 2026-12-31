@@ -349,7 +349,9 @@ export function buildTxAccSummaryFromPayloads(
 
 /**
  * Parse SAP MB51 Excel/CSV directly into compact daily rollups + failed rows.
- * Only Movement Type 101, 102, 261, 262, 309 are counted; blank `Unloading Point` = failed.
+ * Only Movement Type 101, 102, 261, 262, 309 are counted; blank `Unloading Point` = failed,
+ * EXCEPT when the same `Material Document` appears more than once in the MB51 sheet
+ * (paired move / transfer posting such as MvT 309 -/+ or multi-item document).
  */
 export function parseTransactionAccuracyWorkbook(buffer: ArrayBuffer | Uint8Array): TxAccParseResult {
   const wb = XLSX.read(buffer, { type: 'array', cellDates: true });
@@ -372,6 +374,20 @@ export function parseTransactionAccuracyWorkbook(buffer: ArrayBuffer | Uint8Arra
   const warnings: string[] = [];
   let skippedInvalidDate = 0;
   let ignoredOtherMvtRows = 0;
+  let ignoredPairedMoveFailures = 0;
+
+  // Pass 1: count occurrences of each Material Document across the entire sheet
+  // so paired/multi-item move documents (same Mat. Doc > 1 row) are not flagged as errors.
+  const matDocCounts = new Map<string, number>();
+  if (cols.matDoc !== undefined) {
+    for (let r = headerRowIdx + 1; r < rows.length; r++) {
+      const row = rows[r];
+      if (!Array.isArray(row) || row.length === 0) continue;
+      const doc = cleanStr(row[cols.matDoc]);
+      if (!doc) continue;
+      matDocCounts.set(doc, (matDocCounts.get(doc) ?? 0) + 1);
+    }
+  }
 
   for (let r = headerRowIdx + 1; r < rows.length; r++) {
     const row = rows[r];
@@ -395,8 +411,13 @@ export function parseTransactionAccuracyWorkbook(buffer: ArrayBuffer | Uint8Arra
     const gudangId = sloc ? gudangFromSloc(sloc) : null;
     const gKey = String(gudangId ?? 0);
     const mKey = `${parsedDate.year}:${parsedDate.month}`;
+    const matDoc = cols.matDoc !== undefined ? cleanStr(row[cols.matDoc]) : '';
     const unloadingPoint = cleanStr(row[cols.unloadingPoint]);
-    const isFailed = unloadingPoint === '';
+    const isPairedMoveDoc = Boolean(matDoc) && (matDocCounts.get(matDoc) ?? 0) > 1;
+    const isFailed = unloadingPoint === '' && !isPairedMoveDoc;
+    if (unloadingPoint === '' && isPairedMoveDoc) {
+      ignoredPairedMoveFailures += 1;
+    }
 
     let mp = monthMap.get(mKey);
     if (!mp) {
@@ -423,7 +444,7 @@ export function parseTransactionAccuracyWorkbook(buffer: ArrayBuffer | Uint8Arra
           gudangId,
           mvt,
           unloadingPoint: '',
-          matDoc: cols.matDoc !== undefined ? cleanStr(row[cols.matDoc]) : '',
+          matDoc,
           matDocItem: cols.matDocItem !== undefined ? cleanStr(row[cols.matDocItem]) : '',
           orderNo: cols.orderNo !== undefined ? cleanStr(row[cols.orderNo]) : '',
           workCentre: cols.workCentre !== undefined ? cleanStr(row[cols.workCentre]) : '',
@@ -451,6 +472,11 @@ export function parseTransactionAccuracyWorkbook(buffer: ArrayBuffer | Uint8Arra
   if (ignoredOtherMvtRows > 0) {
     warnings.push(
       `${ignoredOtherMvtRows.toLocaleString('id-ID')} baris Movement Type lain di luar (${TX_ACC_INCLUDED_MVTS_LIST.join(', ')}) diabaikan.`
+    );
+  }
+  if (ignoredPairedMoveFailures > 0) {
+    warnings.push(
+      `${ignoredPairedMoveFailures.toLocaleString('id-ID')} baris tanpa Unloading Point dengan Mat. Doc sama (data pindahan/move) tidak dihitung gagal.`
     );
   }
   for (const mp of monthMap.values()) {

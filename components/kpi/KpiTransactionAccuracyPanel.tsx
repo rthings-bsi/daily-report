@@ -8,7 +8,6 @@ import {
   Loader2,
   RefreshCw,
   Search,
-  ShieldAlert,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -196,21 +195,11 @@ export const KpiTransactionAccuracyPanel: React.FC<KpiTransactionAccuracyPanelPr
   const totalPages = Math.max(1, Math.ceil((data?.totalRecords ?? 0) / (data?.limit ?? 50)));
 
   return (
-    <div className="space-y-4">
-      <div className="neu-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <span className="w-10 h-10 rounded-xl neu-icon-inset text-[var(--neu-accent)] flex items-center justify-center shrink-0">
-            <ShieldAlert size={18} />
-          </span>
-          <div className="min-w-0">
-            <h3 className="text-sm font-extrabold text-[var(--neu-text)]">
-              Transaction Accuracy (MB51)
-            </h3>
-          </div>
-        </div>
-
+    <div className="kpi-panel space-y-4">
+      <div className="kpi-toolbar">
         <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Tahun"
             value={data?.year ?? year}
             onChange={(e) => {
               setYear(Number(e.target.value));
@@ -226,6 +215,7 @@ export const KpiTransactionAccuracyPanel: React.FC<KpiTransactionAccuracyPanelPr
           </select>
 
           <select
+            aria-label="Gudang"
             value={gudangId}
             disabled={isScoped && scopedGudangs.length <= 1}
             onChange={(e) => {
@@ -247,7 +237,7 @@ export const KpiTransactionAccuracyPanel: React.FC<KpiTransactionAccuracyPanelPr
               <button
                 type="button"
                 onClick={() => setUploadOpen(true)}
-                className="neu-btn-primary h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                className="neu-btn-primary sm:ml-auto h-9 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
                 <Upload size={13} /> Upload MB51
               </button>
@@ -283,21 +273,21 @@ export const KpiTransactionAccuracyPanel: React.FC<KpiTransactionAccuracyPanelPr
         </div>
       ) : data ? (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="neu-card p-4">
-              <div className="text-[10.5px] font-bold uppercase text-[var(--neu-text-muted)]">Total Transaksi</div>
+          <div className="kpi-summary">
+            <div>
+              <div className="kpi-label">Total transaksi</div>
               <div className="text-xl font-extrabold font-mono mt-1">
                 {data.summary.totalTransactions.toLocaleString('id-ID')}
               </div>
             </div>
-            <div className="neu-card p-4">
-              <div className="text-[10.5px] font-bold uppercase text-[var(--neu-green)]">Transaksi Benar</div>
+            <div>
+              <div className="kpi-label">Transaksi benar</div>
               <div className="text-xl font-extrabold font-mono text-[var(--neu-green)] mt-1">
                 {data.summary.totalAccurate.toLocaleString('id-ID')}
               </div>
             </div>
-            <div className="neu-card p-4">
-              <div className="text-[10.5px] font-bold uppercase text-[var(--neu-red)]">Gagal (Tanpa Unloading Point)</div>
+            <div>
+              <div className="kpi-label">Gagal (tanpa Unloading Point)</div>
               <div className="text-xl font-extrabold font-mono text-[var(--neu-red)] mt-1">
                 {data.summary.totalFailed.toLocaleString('id-ID')}
               </div>
@@ -305,8 +295,8 @@ export const KpiTransactionAccuracyPanel: React.FC<KpiTransactionAccuracyPanelPr
                 Filter Mvt: {TX_ACC_INCLUDED_MVTS_LIST.join(', ')}
               </div>
             </div>
-            <div className="neu-card p-4">
-              <div className="text-[10.5px] font-bold uppercase text-[var(--neu-accent)]">Akurasi Keseluruhan</div>
+            <div>
+              <div className="kpi-label">Akurasi keseluruhan</div>
               <div className="text-xl font-extrabold font-mono text-[var(--neu-accent)] mt-1">
                 {data.summary.overallAchPct !== null ? fmtPctId(data.summary.overallAchPct) : '—'}
               </div>

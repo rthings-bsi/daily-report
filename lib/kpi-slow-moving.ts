@@ -522,12 +522,23 @@ export function computeSlowMovingOutByMonth(
   return { monthlyInputs, prevYearDecEomKg };
 }
 
+export function isUnfifoValue(raw: string | null | undefined): boolean {
+  return cleanStr(raw).toUpperCase() === 'UNFIFO';
+}
+
+export function isUnfifoRateIndicator(indicator: KpiIndicatorRule): boolean {
+  return (
+    indicator.code === 'unfifo_rate' ||
+    (indicator.code === 'pemanfaatan_sm' && /unfifo/i.test(indicator.name))
+  );
+}
+
 export function getDefaultPemanfaatanSmRule(
   indicators?: KpiIndicatorRule[]
 ): KpiIndicatorRule {
   const list = indicators?.length ? indicators : DEFAULT_KPI_INDICATORS;
   return (
-    list.find((i) => i.code === 'pemanfaatan_sm') ??
+    list.find((i) => i.code === 'pemanfaatan_sm' || i.code === 'unfifo_rate') ??
     DEFAULT_KPI_INDICATORS.find((i) => i.code === 'pemanfaatan_sm')!
   );
 }

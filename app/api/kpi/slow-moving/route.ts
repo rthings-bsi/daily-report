@@ -13,6 +13,7 @@ import {
   computeSlowMovingOutByMonth,
   getDefaultPemanfaatanSmRule,
   getSlowMovingBatchKey,
+  isUnfifoValue,
 } from '@/lib/kpi-slow-moving';
 import {
   buildKpiAssessmentWhere,
@@ -51,6 +52,8 @@ export async function GET(req: NextRequest) {
     const ownerParam = searchParams.get('owner');
     const monthParam = parseInt(searchParams.get('month') || '0', 10);
     const search = (searchParams.get('search') || '').trim();
+    const unfifoOnly = searchParams.get('unfifoOnly') === '1';
+    const planVariant = unfifoOnly ? 'unfifo' : 'sm';
     const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
     const limit = Math.min(200, Math.max(10, parseInt(searchParams.get('limit') || '50', 10) || 50));
 
@@ -84,7 +87,7 @@ export async function GET(req: NextRequest) {
     const canQueryPlan =
       scope.isGlobal || gudangId > 0 || (scope.allowedGudangs?.length ?? 0) > 1;
 
-    const [currentYearRows, prevDecRows, officialPlanRow, selfPlanRow] = await Promise.all([
+    const [rawCurrentYearRows, rawPrevDecRows, officialPlanRow, selfPlanRow] = await Promise.all([
       prisma.kpiSlowMovingRecord.findMany({
         where: scopeWhere,
         select: {
@@ -92,6 +95,7 @@ export async function GET(req: NextRequest) {
           gudangId: true,
           material: true,
           batch: true,
+          unfifo: true,
           stokBom: true,
           stockEomKg: true,
         },
@@ -103,17 +107,25 @@ export async function GET(req: NextRequest) {
           gudangId: true,
           material: true,
           batch: true,
+          unfifo: true,
           stokBom: true,
           stockEomKg: true,
         },
       }),
       canQueryPlan
-        ? getKpiSlowMovingPlanForOwner(prisma, { owner, year, gudangId })
+        ? getKpiSlowMovingPlanForOwner(prisma, { owner, year, gudangId, variant: planVariant })
         : Promise.resolve(null),
       canQueryPlan && readCtx.isOfficialMode && ctx.username !== owner
-        ? getKpiSlowMovingPlanForOwner(prisma, { owner: ctx.username, year, gudangId })
+        ? getKpiSlowMovingPlanForOwner(prisma, { owner: ctx.username, year, gudangId, variant: planVariant })
         : Promise.resolve(null),
     ]);
+
+    const currentYearRows = unfifoOnly
+      ? rawCurrentYearRows.filter((r) => isUnfifoValue(r.unfifo))
+      : rawCurrentYearRows;
+    const prevDecRows = unfifoOnly
+      ? rawPrevDecRows.filter((r) => isUnfifoValue(r.unfifo))
+      : rawPrevDecRows;
 
     const hasOwnPlanData =
       selfPlanRow !== null &&
@@ -268,6 +280,9 @@ export async function GET(req: NextRequest) {
 
     // Detail records (paginated)
     const detailWhere: Record<string, unknown> = { ...scopeWhere };
+    if (unfifoOnly) {
+      detailWhere.unfifo = { in: ['UNFIFO', 'unfifo', 'Unfifo'] };
+    }
     if (monthParam >= 1 && monthParam <= 12) {
       detailWhere.month = monthParam;
     } else if (activeMonths.length > 0 && !search) {
@@ -295,6 +310,7 @@ export async function GET(req: NextRequest) {
       year,
       availableYears: availableYears.length > 0 ? availableYears : [year],
       gudangId,
+      unfifoOnly,
       targetDetailMonth,
       targetDetailMonthLabel: `${KPI_MONTHS_SHORT[targetDetailMonth - 1]} ${year}`,
       monthlyMetrics,

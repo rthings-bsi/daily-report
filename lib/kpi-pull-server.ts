@@ -17,6 +17,10 @@ import {
 import { collectSetlSyncEntries } from './kpi-setl-server';
 import { collectSlowMovingSyncEntries } from './kpi-slow-moving-server';
 import {
+  collectOnTimeDeliverySyncEntries,
+  resolveOfficialOtdOwner,
+} from './kpi-on-time-delivery-server';
+import {
   collectTransactionAccuracySyncEntries,
   resolveOfficialTxAccOwner,
 } from './kpi-transaction-accuracy-server';
@@ -59,6 +63,7 @@ export async function collectAllKpiModulesData(
   let psOwner: string | null = owner;
   let mqOwner: string | null = owner;
   let txAccOwner: string | null = owner;
+  let otdOwner: string | null = owner;
 
   if (useOfficialDataSource) {
     const managerUsernames = await listOfficialKpiDataManagerUsernames(client);
@@ -70,7 +75,7 @@ export async function collectAllKpiModulesData(
           : {};
     const resolveMod = (modelProp: KpiModuleModelKey) =>
       resolveOfficialKpiModuleOwner(client, { modelProp, gudangWhere, year, managerUsernames });
-    [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner, txAccOwner] = await Promise.all([
+    [smOwner, setlOwner, dsOwner, cbOwner, psOwner, mqOwner, txAccOwner, otdOwner] = await Promise.all([
       resolveMod('kpiSlowMovingRecord'),
       resolveMod('kpiSetlRecord'),
       resolveMod('kpiDowntimeSupplyRecord'),
@@ -80,10 +85,13 @@ export async function collectAllKpiModulesData(
       indicators.some((i) => i.code === 'transaction_accuracy')
         ? resolveOfficialTxAccOwner(client, { year, gudangId, gudangIds, managerUsernames })
         : Promise.resolve(null),
+      indicators.some((i) => i.code === 'on_time_delivery')
+        ? resolveOfficialOtdOwner(client, { year, managerUsernames })
+        : Promise.resolve(null),
     ]);
   }
 
-  const [sm, setl, ds, cb, ps, mq, txAcc] = await Promise.all([
+  const [sm, setl, ds, cb, ps, mq, txAcc, otd] = await Promise.all([
     smOwner
       ? collectSlowMovingSyncEntries(client, {
           year,
@@ -121,6 +129,17 @@ export async function collectAllKpiModulesData(
           ...emptyEntries,
           skipped: !indicators.some((i) => i.code === 'transaction_accuracy'),
         }),
+    otdOwner
+      ? collectOnTimeDeliverySyncEntries(client, {
+          year,
+          gudangId,
+          ownerUsername: otdOwner,
+          indicators,
+        })
+      : Promise.resolve({
+          ...emptyEntries,
+          skipped: !indicators.some((i) => i.code === 'on_time_delivery'),
+        }),
   ]);
 
   const entries: KpiMonthlyEntryInput[] = [
@@ -131,6 +150,7 @@ export async function collectAllKpiModulesData(
     ...ps.entries,
     ...mq.entries,
     ...txAcc.entries,
+    ...otd.entries,
   ];
 
   const notesMeta = [
@@ -176,6 +196,12 @@ export async function collectAllKpiModulesData(
       label: 'Transaction Accuracy',
       indicatorCode: 'transaction_accuracy',
       hasData: txAcc.totalCount > 0,
+    },
+    {
+      skipped: otd.skipped,
+      label: 'On Time Delivery',
+      indicatorCode: 'on_time_delivery',
+      hasData: otd.totalCount > 0,
     },
   ];
 
@@ -266,6 +292,14 @@ export async function saveAllKpiModuleLinksTx(
     moduleKey: 'transaction_accuracy',
     year: params.year,
     gudangId: params.gudangId,
+    linkedAssessmentId: params.assessmentId,
+    updatedBy: params.updatedBy,
+  });
+  await saveKpiModuleLinkForOwnerTx(tx, {
+    owner: params.owner,
+    moduleKey: 'on_time_delivery',
+    year: params.year,
+    gudangId: 0,
     linkedAssessmentId: params.assessmentId,
     updatedBy: params.updatedBy,
   });

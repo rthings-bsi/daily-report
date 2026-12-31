@@ -592,3 +592,32 @@ model KpiMaterialQualityRecord {
   @@index([gudangId])
   @@index([uploadedBy, year, gudangId])
 }
+
+model KpiDataComplaint {
+  id            String    @id @default(cuid())
+  module        String
+  year          Int
+  month         Int?
+  gudangId      Int?
+  targetOwner   String?
+  recordId      String    @default("")
+  recordRef     String    @default("")
+  fieldName     String    @default("")
+  currentValue  String    @default("")
+  proposedValue String    @default("")
+  reason        String
+  status        String    @default("pending")
+  createdBy     String
+  createdByRole String    @default("user")
+  reviewedBy    String?
+  reviewedAt    DateTime?
+  reviewNote    String    @default("")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([module, year, month])
+  @@index([gudangId, status])
+  @@index([createdBy, status])
+  @@index([targetOwner, status])
+}

@@ -347,7 +347,7 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
   );
 
   return (
-    <div className="space-y-5">
+    <div className="kpi-panel space-y-4">
       {toast && (
         <div className="p-3.5 rounded-2xl bg-[var(--neu-green-soft)] border border-emerald-500/30 text-[var(--neu-green)] text-xs font-bold flex items-center gap-2">
           <Check size={15} /> {toast}
@@ -355,13 +355,14 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
       )}
 
       {/* Top Controls */}
-      <div className="neu-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="kpi-toolbar flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
               Tahun
             </span>
             <select
+              aria-label="Tahun"
               value={year}
               onChange={(e) => {
                 setYear(Number(e.target.value));
@@ -383,6 +384,7 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
               Gudang
             </span>
             <select
+              aria-label="Gudang"
               value={activeGudangId}
               disabled={gudangScope.lockedSingleGudang !== null}
               onChange={(e) => {
@@ -453,10 +455,10 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
       ) : (
         <>
           {/* 4 Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+          <div className="kpi-summary">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Total Picking ({year})
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-text)] mt-1">
@@ -466,14 +468,14 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
                   {data?.summary.monthsWithData ?? 0} bulan terisi · Picking: {pickingSlocs.join(', ')}
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-accent)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <ClipboardCheck size={20} />
               </div>
             </div>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Akurasi Pick &amp; Stage
                 </div>
                 <div className="text-2xl font-extrabold font-mono text-[var(--neu-green)] mt-1">
@@ -483,21 +485,23 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
                   {(data?.summary.totalAccurate ?? 0).toLocaleString('id-ID')} ada Label ID &amp; SLoc sesuai
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-green)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <CheckCircle2 size={20} />
               </div>
             </div>
 
-            <div
+            <button
+              type="button"
+              aria-pressed={statusFilter === 'inaccurate'}
               onClick={() => {
                 setStatusFilter('inaccurate');
                 setPage(1);
               }}
-              className="neu-card neu-card-interactive p-4 flex items-center justify-between gap-3 cursor-pointer"
+              className="cursor-pointer text-left"
               title="Klik untuk memfilter transaksi gagal (Desktop / Salah SLoc)"
             >
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
+                <div className="kpi-label">
                   Gagal Picking (Error)
                 </div>
                 <div
@@ -515,15 +519,15 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
                   {(data?.summary.totalWrongSloc ?? 0).toLocaleString('id-ID')} Salah SLoc
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-red)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <AlertTriangle size={20} />
               </div>
-            </div>
+            </button>
 
-            <div className="neu-card p-4 flex items-center justify-between gap-3">
+            <div>
               <div>
-                <div className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--neu-text-muted)]">
-                  Rata2 KPI Pick &amp; Stage
+                <div className="kpi-label">
+                  Rata-rata KPI Pick &amp; Stage
                 </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-2xl font-extrabold font-mono text-[var(--neu-text)]">
@@ -539,7 +543,7 @@ export const KpiPickStagePanel: React.FC<KpiPickStagePanelProps> = ({
                   100%=10pt · &gt;98%=8pt · &gt;96%=6pt · ≤96%=4pt
                 </div>
               </div>
-              <div className="w-11 h-11 rounded-2xl neu-icon-inset flex items-center justify-center text-[var(--neu-amber)]">
+              <div className="hidden xl:block text-[var(--neu-text-muted)]" aria-hidden="true">
                 <RefreshCw size={18} />
               </div>
             </div>
