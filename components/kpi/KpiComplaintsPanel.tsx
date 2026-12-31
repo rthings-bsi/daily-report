@@ -8,6 +8,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
 } from '@/lib/kpi-complaints';
 import { cn } from '@/lib/utils';
 import { parseApiJson } from './kpi-ui-helpers';
+import { KpiComplaintApproversModal } from './KpiComplaintApproversModal';
 
 interface ComplaintsPayload {
   complaints: KpiDataComplaintDTO[];
@@ -90,6 +92,7 @@ export const KpiComplaintsPanel: React.FC<KpiComplaintsPanelProps> = ({
   const [bulkNote, setBulkNote] = useState('');
   const [bulkSubmitting, setBulkSubmitting] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [approversOpen, setApproversOpen] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -303,14 +306,26 @@ export const KpiComplaintsPanel: React.FC<KpiComplaintsPanelProps> = ({
                 ? isGlobalScope === null
                   ? 'Setujui atau tolak usulan koreksi sesuai gudang Anda.'
                   : isGlobalScope
-                    ? 'Approval pengajuan semua gudang (Admin / Global).'
+                    ? 'Approval pengajuan semua gudang (Admin).'
                     : allowedGudangs && allowedGudangs.length > 0
                       ? `Approval khusus SPV Gudang ${allowedGudangs.join(', ')}.`
-                      : 'Akun Anda belum terikat gudang untuk approval.'
+                      : 'Gudang approval akun Anda belum diatur oleh Admin.'
                 : 'Pantau status usulan koreksi data pendukung Anda.'}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setApproversOpen(true)}
+                aria-label="Atur gudang approval per SPV"
+                title="Atur gudang SPV"
+                className="h-10 sm:h-8 px-2.5 rounded-lg text-xs font-semibold neu-btn flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Settings2 size={13} aria-hidden="true" />
+                <span className="hidden sm:inline">Atur SPV</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void loadComplaints()}
@@ -836,6 +851,15 @@ export const KpiComplaintsPanel: React.FC<KpiComplaintsPanelProps> = ({
             </tbody>
           </table>
         </div>
+      )}
+      {isAdmin && approversOpen && (
+        <KpiComplaintApproversModal
+          onClose={() => setApproversOpen(false)}
+          onSaved={() => {
+            showToast('Gudang approval SPV berhasil diperbarui.');
+            void loadComplaints();
+          }}
+        />
       )}
     </div>
   );

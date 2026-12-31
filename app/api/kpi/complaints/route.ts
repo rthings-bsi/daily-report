@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
 import {
-  canEditKpiTabs,
   listOfficialKpiDataManagerUsernames,
-  resolveKpiAccessScope,
   resolveKpiWriteGudangId,
 } from '@/lib/kpi-server';
+import { resolveComplaintApprovalScope } from '@/lib/kpi-complaint-approvers-server';
 import {
   canApproveComplaintForScope,
   isValidComplaintModule,
@@ -87,15 +86,15 @@ export async function GET(req: NextRequest) {
     const searchParam = (searchParams.get('q') ?? '').trim().toLowerCase();
     const summaryOnly = searchParams.get('summary') === '1';
 
-    const scope = resolveKpiAccessScope(ctx);
-    const isReviewer = canEditKpiTabs(ctx);
+    const approvalScope = await resolveComplaintApprovalScope(ctx);
+    const isReviewer = approvalScope.canReview;
 
     const accessWhere: Record<string, unknown> = {};
-    if (!scope.isGlobal) {
+    if (!approvalScope.isGlobal) {
       if (isReviewer) {
         const orClauses: Record<string, unknown>[] = [{ createdBy: ctx.username }];
-        if (scope.allowedGudangs && scope.allowedGudangs.length > 0) {
-          orClauses.push({ gudangId: { in: scope.allowedGudangs } });
+        if (approvalScope.allowedGudangs && approvalScope.allowedGudangs.length > 0) {
+          orClauses.push({ gudangId: { in: approvalScope.allowedGudangs } });
         }
         accessWhere.OR = orClauses;
       } else {
@@ -140,8 +139,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         counts,
         canReview: isReviewer,
-        isGlobal: scope.isGlobal,
-        allowedGudangs: scope.allowedGudangs,
+        isGlobal: approvalScope.isGlobal,
+        allowedGudangs: approvalScope.allowedGudangs,
       });
     }
 
@@ -183,15 +182,15 @@ export async function GET(req: NextRequest) {
         ...serializeComplaint(row),
         canApprove: canApproveComplaintForScope({
           canReview: isReviewer,
-          isGlobal: scope.isGlobal,
-          allowedGudangs: scope.allowedGudangs,
+          isGlobal: approvalScope.isGlobal,
+          allowedGudangs: approvalScope.allowedGudangs,
           complaintGudangId: row.gudangId,
         }),
       })),
       counts,
       canReview: isReviewer,
-      isGlobal: scope.isGlobal,
-      allowedGudangs: scope.allowedGudangs,
+      isGlobal: approvalScope.isGlobal,
+      allowedGudangs: approvalScope.allowedGudangs,
     });
   } catch (err) {
     return respondError(err);

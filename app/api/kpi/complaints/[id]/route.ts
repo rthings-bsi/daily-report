@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
-import { canEditKpiTabs, resolveKpiAccessScope } from '@/lib/kpi-server';
+import { canEditKpiTabs } from '@/lib/kpi-server';
+import { resolveComplaintApprovalScope } from '@/lib/kpi-complaint-approvers-server';
 import { applyApprovedComplaint } from '@/lib/kpi-complaint-apply-server';
 import {
   canApproveComplaintForScope,
@@ -100,19 +101,19 @@ export async function PATCH(
     const existing = await prisma.kpiDataComplaint.findUnique({ where: { id } });
     if (!existing) throw new ApiError(404, 'Pengajuan perubahan tidak ditemukan');
 
-    const scope = resolveKpiAccessScope(ctx);
+    const approvalScope = await resolveComplaintApprovalScope(ctx);
     const allowedApprove = canApproveComplaintForScope({
-      canReview: canEditKpiTabs(ctx),
-      isGlobal: scope.isGlobal,
-      allowedGudangs: scope.allowedGudangs,
+      canReview: approvalScope.canReview,
+      isGlobal: approvalScope.isGlobal,
+      allowedGudangs: approvalScope.allowedGudangs,
       complaintGudangId: existing.gudangId,
     });
     if (!allowedApprove) {
       throw new ApiError(
         403,
         existing.gudangId !== null
-          ? `Forbidden: hanya SPV Gudang ${existing.gudangId} atau admin global yang dapat menyetujui/menolak pengajuan ini`
-          : 'Forbidden: hanya admin global yang dapat menyetujui/menolak pengajuan tingkat Dept/Umum'
+          ? `Forbidden: hanya SPV Gudang ${existing.gudangId} atau admin yang dapat menyetujui/menolak pengajuan ini`
+          : 'Forbidden: hanya admin yang dapat menyetujui/menolak pengajuan tingkat Dept/Umum'
       );
     }
 

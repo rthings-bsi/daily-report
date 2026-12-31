@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
 import { ApiError, requirePermission, requireUserContext, respondError } from '@/lib/api-helpers';
-import { canEditKpiTabs, invalidateKpiCaches, resolveKpiAccessScope } from '@/lib/kpi-server';
+import { canEditKpiTabs, invalidateKpiCaches } from '@/lib/kpi-server';
+import { resolveComplaintApprovalScope } from '@/lib/kpi-complaint-approvers-server';
 import { applyApprovedComplaint } from '@/lib/kpi-complaint-apply-server';
 import {
   canApproveComplaintForScope,
@@ -60,13 +61,12 @@ export async function POST(req: NextRequest) {
       where: { id: { in: ids }, status: 'pending' },
     });
 
-    const scope = resolveKpiAccessScope(ctx);
-    const isReviewer = canEditKpiTabs(ctx);
+    const approvalScope = await resolveComplaintApprovalScope(ctx);
     const eligible = rows.filter((r) =>
       canApproveComplaintForScope({
-        canReview: isReviewer,
-        isGlobal: scope.isGlobal,
-        allowedGudangs: scope.allowedGudangs,
+        canReview: approvalScope.canReview,
+        isGlobal: approvalScope.isGlobal,
+        allowedGudangs: approvalScope.allowedGudangs,
         complaintGudangId: r.gudangId,
       })
     );

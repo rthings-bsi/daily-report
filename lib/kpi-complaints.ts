@@ -103,8 +103,8 @@ export function formatComplaintPeriod(year: number, month: number | null): strin
 
 /**
  * Menentukan apakah reviewer berhak menyetujui/menolak pengajuan:
- * - Admin / role global (`isGlobal`): semua gudang (termasuk Dept/null).
- * - SPV gudang / merger (`!isGlobal`): wajib cocok dengan `allowedGudangs`.
+ * - Admin (`isGlobal: true`): semua gudang (termasuk Dept/null).
+ * - SPV non-admin (`isGlobal: false`): wajib cocok dengan `allowedGudangs` hasil mapping/role.
  */
 export function canApproveComplaintForScope(params: {
   canReview: boolean;
